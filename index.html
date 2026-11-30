@@ -1831,7 +1831,7 @@ async function exporterCertExcel(a,n,id){const R=calc(a),o=R.rows[n];if(!o)retur
    if(MM){const avM=r2(MM.avenants.reduce((x,y)=>x+y.ht,0));return {F13:'Montant H.T des travaux Tranche Ferme'+sfx+' :',L13:MM.tf,F14:MM.to?'Montant H.T des travaux tranches optionnelles affermies'+sfx+' :':null,L14:MM.to||null,F15:(avM||sx)?'Avenants'+(sx?' et sous-traités (en moins)':'')+sfx+' :':null,L15:r2(avM-(G?sx:sumST))||null}}
    if(it.type==='cot')return {L13:num(it.montant),L14:null,L15:sx?-sx:null};
    return {L13:T?num(a.montantMarche):num(it.montant),L14:null,L15:T&&r2(num(a.avenants)-sumST)?r2(num(a.avenants)-sumST):null}})(),
-  C17:isNaN(+d.num)?d.num:+d.num,E17:serieExcel(d.dateEmission),I17:serieExcel(d.dateReception),B18:'CERTIFICAT DE PAIEMENT N°'+(l.cert||''),
+  C17:d.solde?numSit(d):isNaN(+d.num)?d.num:+d.num,E17:serieExcel(d.dateEmission),I17:serieExcel(d.dateReception),B18:'CERTIFICAT DE PAIEMENT N°'+(l.cert||''),
   J20:T?num(a.avance):0,N20:T&&num(a.avance)?'O':'N',N21:'N',J25:c.base,L25:p.base,J28:c.revPaye,L28:p.revPaye,J30:0,L30:0,L36:p.rg,N36:num(a.rg)?'O':'N',L38:p.remb,
   J43:c.pen||null,L43:p.pen||null,M43:l.pen||null,C49:it.iban||'',I49:it.bic||'',C50:it.banque||'',D52:`à ${a.moeLieu}, le ${dl(d.date)}`,D54:signFonction(a),D55:signNom(a)};
  Object.entries(v).forEach(([k,val])=>{x=ecrireCellule(x,k,val)});
@@ -1938,7 +1938,7 @@ function docCertI(a,R,n,id){const o=R.rows[n];if(!o)return '<p>Aucun décompte.<
    if(!T)return L('Montant H.T Sous-traité :',num(it.montant));
    return L('Montant H.T des travaux :',mt)+(av?L('Avenants H.T. :',av,0):'')+(sumST?`<tr><td colspan="3"></td><td colspan="2" style="text-align:right">Sous-traitance (DC4) :</td><td class="v">−${eu(sumST)}</td></tr>`:'')})()}
   <tr><td colspan="5" style="padding-top:3mm">MONTANT DE LA DÉPENSE <b><u>H.T</u></b> AUTORISÉE :</td><td class="v" style="border-top:1px solid #000;padding-top:3mm"><b>${eu(dep)}</b></td></tr>
-  <tr><td>Situation N° : <b style="margin-left:3mm">${esc(d.num)}</b></td><td>émise le : ${dc(d.dateEmission)}</td><td colspan="2" style="text-align:center">reçue le : <b>${dc(d.dateReception)}</b></td><td colspan="2" style="text-align:right">à payer avt le : <b>${dc(ech)}</b></td></tr>
+  <tr><td style="white-space:nowrap">Situation N° : <b style="margin-left:3mm">${esc(numSit(d))}</b></td><td>émise le : ${dc(d.dateEmission)}</td><td colspan="2" style="text-align:center">reçue le : <b>${dc(d.dateReception)}</b></td><td colspan="2" style="text-align:right">à payer avt le : <b>${dc(ech)}</b></td></tr>
  </table>
  <div class="ttl">CERTIFICAT DE PAIEMENT N°${l.cert||'—'}</div>
  <table class="gr">
@@ -2008,7 +2008,7 @@ function docEcl(a,R,n){const o=R.rows[n];if(!o)return '<p>Aucun décompte.</p>';
  const line=it=>{const auto=it.type!=='titulaire'&&it.autoliq;const c=o.cum[it.id],p=o.ant[it.id],l=o.lignes[it.id];
   return `<tr><td><b>${roleNom(a,it)} :</b> ${esc(it.nom)}</td>${cell(c,'ht',auto)}${cell(c,'tva',auto)}${td(c.net)}${cell(p,'ht',auto)}${cell(p,'tva',auto)}${td(p.net)}${cell(l,'ht',auto)}${cell(l,'tva',auto)}<td class="r"><b>${nb(l.net)}</b></td></tr>`};
  const C=o.cumTot,P=o.antTot,t=o.tot;const ded=C.rg||C.pen||C.remb;
- return `${entete(a)}<h1>ÉTAT D'ÉCLATEMENT DU DÉCOMPTE N° ${esc(o.d.num)}</h1>
+ return `${entete(a)}<h1>ÉTAT D'ÉCLATEMENT DU DÉCOMPTE N° ${esc(numSit(o.d))}</h1>
  <table class="ecl"><tr><th rowspan="2" style="width:19%">Bénéficiaire</th><th colspan="3">Montant total</th><th colspan="3">Décomptes antérieurs</th><th colspan="3">Montant du décompte</th></tr>
  <tr><th>H.T</th><th>TVA ${T} %</th><th>Cumul à payer</th><th>H.T</th><th>TVA ${T} %</th><th>Net payé</th><th>H.T</th><th>TVA ${T} %</th><th>Net à payer</th></tr>
  ${a.intervenants.map(line).join('')}
@@ -2038,7 +2038,7 @@ function docRev(a,R,n,id){const P=a.prix;if(P.type!=='revision')return '<p>Ce ma
  const blocs=[];let h=`<table class="rvt"><colgroup><col style="width:34mm"><col style="width:6mm"><col></colgroup>${lg('Mois Mo',`${mc(P.mo)}${multi?'<span style="display:inline-block;width:8mm"></span>'+T.map(k=>`<b>${nm(k)} o :</b> <b>${nbs(k.i0)}</b>`).join('<span style="display:inline-block;width:6mm"></span>'):''}`)}
  ${multi?'':lg(`<b>${nm(T[0]||{nom:''})} o</b>`,`<b>${nbs((T[0]||{}).i0)}</b>`)}
  ${lg('Formule de révision',fx(null),'rvx')}</table>`;blocs.push(h);
- rows.forEach(o=>{const d=o.d;const titre=d.solde?'Solde':'Décompte n° '+esc(d.num);
+ rows.forEach(o=>{const d=o.d;const titre='Décompte n° '+esc(numSit(d));
   blocs.push(`<table class="rvt"><colgroup><col style="width:34mm"><col style="width:6mm"><col></colgroup><tr class="rvs"><td colspan="3"></td></tr>${d.note?`<tr><td colspan="3" style="color:#c00;font-style:italic;font-weight:bold;padding-left:10mm">*${esc(d.note)}</td></tr>`:''}${lg(`<b>${titre}</b>`,`${mc(d.mois)}${multi?'':`<span style="display:inline-block;width:18mm"></span>${dl3} = <b>${mc(o.moisIdx)}</b>`}`)}
   ${multi?lg('Mois '+dl3,`<b>${mc(o.moisIdx)}</b><span style="display:inline-block;width:8mm"></span>${idxL(d.idx,dl3)}`):lg(`<b>${nm(T[0]||{nom:''})} ${dl3}</b>`,`<b>${nbs(d.idx&&d.idx[(T[0]||{}).nom])}</b>`)}
   ${o.manque?lg('Formule de révision','<i>indices manquants</i>'):lg('Formule de révision',`${fx(d.idx)}<span class="rvo">=</span>${nb(o.C,8)}<span class="rvo">soit</span>${pc(o.x)}`,'rvx')}
@@ -2250,6 +2250,8 @@ const trDe=a=>a.tranches=a.tranches||[];
 const estFerme=t=>t.k==='TF'||/ferme/i.test(t.nom||'');
 const parseDel=s=>{s=String(s||'').toLowerCase();const n=parseFloat(s.replace(',','.'))||0;return /mois/.test(s)?{m:n}:/sem/.test(s)?{s:n}:/ouvr/.test(s)?{j:n}:/jour/.test(s)?{c:n}:{}};
 function trEtat(a){const os=a.os||[];return trDe(a).map(t=>{const o=os.find(x=>(x.aff||[]).includes(t.id));return {t,ferme:estFerme(t),aff:estFerme(t)||!!t.affermie||!!o,os:o}})}
+/* « 6 et solde » : libellé de la situation de solde */
+const numSit=d=>d?String(d.num||'')+(d.solde&&!/solde/i.test(String(d.num||''))?' et solde':''):'';
 const montantInitial=a=>trDe(a).length&&num(a.montantTotal)?num(a.montantTotal):num(a.montantMarche);
 function montantEngage(a){const T=trEtat(a);return T.length?r2(T.filter(x=>x.aff).reduce((s,x)=>s+num(x.t.montant),0)):num(a.montantMarche)}
 const membres=a=>a.intervenants.filter(i=>i.type==='titulaire'||i.type==='cot');
@@ -3110,7 +3112,7 @@ function viserSituation(n,fichier){const a=A(),d=a.decomptes[n];
  const R0=calc(a).rows[n];
  const texteCadre=()=>{if($('#vMod').value==='fac'){const it=a.intervenants.find(i=>i.id===$('#vInt').value)||a.intervenants[0];const l=R0&&R0.lignes[it.id];const m=l?l.net:0;
    return `Vu le maître d'œuvre,\nELLIPSE Géomètres-Experts\nBon pour règlement de ${nb(m)} € ${l&&l.auto?'HT (TVA autoliquidée)':'TTC'}\nAu profit de l'entreprise ${it.nom||''}`}
-  return `Vu et vérifié par le maître d'œuvre\nELLIPSE Géomètres-Experts\nPour devenir le décompte n° ${d.num}`};
+  return `Vu et vérifié par le maître d'œuvre\nELLIPSE Géomètres-Experts\nPour devenir le décompte n° ${numSit(d)}`};
  const majCadre=()=>{$('#vIntL').style.display=$('#vMod').value==='fac'?'':'none';$('#vMen').value=texteCadre()};
  $('#vMod').onchange=majCadre;$('#vInt').onchange=majCadre;majCadre();
  const go=async f=>{const SG=sigActif();if(!SG||!SG.tampons.length){toast(`Aucun tampon chargé pour ${SG&&SG.nom||'ce signataire'} : ajoute-le dans Documents › Tampons et signatures`);return}
