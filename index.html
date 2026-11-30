@@ -1566,7 +1566,7 @@ function finIndex(a,data,pre){const r=pre||appliquerIndex(a,data);AUTO.res[a.id]
 const AUTO={essais:new Set(),verifie:new Set(),echec:false,res:{}};
 function idxVides(a,B){const P=a.prix;let n=0;P.termes.forEach(k=>{if(!IDBANK[k.nom])return;if(P.mo&&(k.i0===''||k.i0==null))n++;
  a.decomptes.forEach(d=>{const m=moisIdx(a,d);if(m&&(!d.idx||d.idx[k.nom]===''||d.idx[k.nom]==null))n++})});return n}
-async function autoIndex(){const a=A();if(!a)return;const B=besoinsIndex(a);if(!B||!B.noms.length||!B.mois.length)return;
+async function autoIndex(){const a=A();if(!a)return;{const ae=document.activeElement;if(ae&&/^(date|month)$/.test(ae.type)&&ae.closest('#app')){clearTimeout(AUTO.t);AUTO.t=setTimeout(autoIndex,800);return}}const B=besoinsIndex(a);if(!B||!B.noms.length||!B.mois.length)return;
  const vides=idxVides(a,B);if(!vides&&AUTO.verifie.has(a.id))return;
  const cle=a.id+'|'+B.noms.join()+'|'+B.mois.join();if(AUTO.essais.has(cle))return;AUTO.essais.add(cle);
  let xml=null;try{const r=await fetch(SDMX+B.noms.map(n=>IDBANK[n]).join('+')+'?startPeriod='+B.debut);if(r.ok)xml=await r.text()}catch(e){}
@@ -2080,7 +2080,7 @@ $('#app').addEventListener('input',e=>{const el=e.target,p=el.dataset.p;if(!p)re
  if(/^prix\.termes\.\d+\.nom$/.test(p)){const i=+p.split('.')[2],old=a.prix.termes[i].nom;a.decomptes.forEach(d=>{if(d.idx&&old in d.idx){d.idx[v]=d.idx[old];delete d.idx[old]}})}
  if(p==='saisie'){convertirSaisie(a,v);save();return}
  setP(a,p,v);delete a._exemple;
- const me=p.match(/^decomptes\.(\d+)\.dateEmission$/);if(me&&v)a.decomptes[+me[1]].mois=v.slice(0,7);
+ const me=p.match(/^decomptes\.(\d+)\.dateEmission$/);if(me&&v&&+v.slice(0,4)>=1990){a.decomptes[+me[1]].mois=v.slice(0,7);const mf=document.querySelector(`#app [data-p="decomptes.${me[1]}.mois"]`);if(mf&&mf!==el)mf.value=v.slice(0,7)}
  libLearn(a);save();if(p==='nom')renderHeader()});
 $('#app').addEventListener('change',async e=>{const el=e.target;
  if(el.id==='cN'){S.cN=+el.value;render();return}
@@ -2098,11 +2098,11 @@ $('#app').addEventListener('change',async e=>{const el=e.target;
    $('#refOk').onclick=()=>{const ks=[...ov.querySelectorAll('[data-sh]:checked')].map(x=>+x.dataset.sh);const rows=[].concat(...ks.map(k=>sh[k].rows.concat([['§']])));const ref=lireReference(rows);refsDe(a).push({...ref,fichier:f.name,type:typeRef(a,f.name),feuilles:ks.map(k=>sh[k].nom)});closeModal();render();toast(ref.n+' prix chargés')};
   }catch(x){modal('Lecture impossible',`<p>${esc(x.message||x)}</p>`)}return}if(el.dataset.re){const go=()=>{const y=scrollY;render();scrollTo(0,y)};
   /* date en cours de frappe : on attend que le champ soit quitté, sinon le rafraîchissement renvoie le curseur sur le jour */
-  if(el.type==='date'&&document.activeElement===el){if(!el._att){el._att=1;el.addEventListener('blur',()=>{el._att=0;setTimeout(go,0)},{once:true});el.addEventListener('keydown',function k(ev){if(ev.key==='Enter'){el.removeEventListener('keydown',k);el.blur()}})}}
+  if((el.type==='date'||el.type==='month')&&document.activeElement===el){if(!el._att){el._att=1;el.addEventListener('blur',()=>{el._att=0;setTimeout(go,0)},{once:true});el.addEventListener('keydown',function k(ev){if(ev.key==='Enter'){el.removeEventListener('keydown',k);el.blur()}})}}
   else setTimeout(go,0)}
  if(el.id==='docK'){S.doc=el.value;render()}if(el.id==='docN'){S.docN=+el.value;render()}if(el.id==='docC'){const[n,id]=el.value.split('|');S.docN=+n;S.docI=id;render()}});
 /* années limitées à 4 chiffres dans les champs date (le curseur passe tout seul au champ suivant) */
-{const borne=()=>document.querySelectorAll('input[type=date]:not([max])').forEach(x=>{x.max='2099-12-31';if(!x.min)x.min='1990-01-01'});new MutationObserver(borne).observe(document.body,{childList:true,subtree:true});borne()}
+{const borne=()=>document.querySelectorAll('input[type=date]:not([max]),input[type=month]:not([max])').forEach(x=>{const m=x.type==='month';x.max=m?'2099-12':'2099-12-31';if(!x.min)x.min=m?'1990-01':'1990-01-01'});new MutationObserver(borne).observe(document.body,{childList:true,subtree:true});borne()}
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b){S.tab=b.dataset.tab;render();scrollTo(0,0)}});
 $('#selAff').addEventListener('change',e=>{S.cur=e.target.value;render()});
 
