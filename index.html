@@ -195,6 +195,7 @@ function calc(a) {
   }
   const out = [], prevCum = {}, cumBase = {}, revBrut = {}; let revTotBrut = 0, certNo = num(a.certDebut) || 1;
   let antPrim = null; // primaires certifiées du décompte précédent
+  let antCalcPrev = null; // cumul recalculé (sans les erreurs certifiées) du décompte précédent
   ints.forEach(i => { cumBase[i.id] = 0; revBrut[i.id] = 0; });
   let penCum = 0;
   a.decomptes.forEach((d, n) => {
@@ -238,7 +239,8 @@ function calc(a) {
     const lignes = {};
     ints.forEach(i => { const L = {}; CLES.forEach(k => L[k] = r2(cum[i.id][k] - ant[i.id][k])); L.auto = cum[i.id].auto; if (L.ht || L.net) L.cert = certNo++; lignes[i.id] = L; });
     const ecart = d.fige && d.fige.prim ? r2(somme(ints, cumCalc).net - somme(ints, cum).net) : 0;
-    out.push({ d, n, x, C, manque, Mtot, M, revTot: r2(revMoisBrut), revMoisBrut, lignes, cum, ant, prim, cumCalc, ecart,
+    const antCalc = antCalcPrev || deriver(a, {}); antCalcPrev = cumCalc;
+    out.push({ d, n, x, C, manque, Mtot, M, revTot: r2(revMoisBrut), revMoisBrut, lignes, cum, ant, prim, cumCalc, antCalc, ecart,
       tot: somme(ints, lignes), cumTot: somme(ints, cum), antTot: somme(ints, ant), moisIdx: moisIdx(a, d) });
     antPrim = primCert;
   });
@@ -1937,8 +1939,12 @@ function docCertI(a,R,n,id){const o=R.rows[n];if(!o)return '<p>Aucun décompte.<
   ${ln('b','- PRESTATIONS RÉALISÉES H.T. …………………','',R3('base'))}
   ${ln('c',`<span class="ctr">T.V.A. à ${TX} %</span>`,'',auto?cells(AL):R3('tvaBase'))}
   ${ln('d','<span class="ctr">T.T.C.</span>','(b+c)',cells([ttcB(c),ttcB(p),ttcB(l)]))}
-  ${ln('e',e_lab,'',R3('rev'))}
-  ${ln('','(État des révisions de prix et annexes de calcul ci-joints)','',cells([null,null,null],'nb'))}
+  ${(()=>{/* erreur de révision certifiée sur une situation antérieure : ligne de régularisation sous (e) */
+   const cc=o.cumCalc&&o.cumCalc[id],pc=o.antCalc&&o.antCalc[id];const ET=ln('','(État des révisions de prix et annexes de calcul ci-joints)','',cells([null,null,null],'nb'));if(!cc||!pc)return ln('e',e_lab,'',R3('rev'))+ET;
+   const rC=r2(c.rev-cc.rev),rP=r2(p.rev-pc.rev);if(Math.abs(rC)<0.005&&Math.abs(rP)<0.005)return ln('e',e_lab,'',R3('rev'))+ET;
+   const er=R.rows.slice(0,n+1).filter(x=>x.d.fige&&x.d.fige.prim&&x.cum[id]&&x.cumCalc[id]&&Math.abs(r2(x.cum[id].rev-x.cumCalc[id].rev))>0.004).map(x=>x.d.num);
+   const sit=er.length?er.join(', '):'';const eC=r2(c.rev-rC),eP=r2(p.rev-rP);
+   return ln('e',e_lab,'',cells([eC,eP,r2(eC-eP)]))+ET+ln('',`Régularisation erreur de report du montant de révision des prix sur la situation N°${esc(sit)}`,'',cells([rC,rP,r2(rC-rP)]))})()}
   ${ln('f','- le cas échéant MONTANT DES PRIMES (1)','',cells([0,0,0]))}
   ${ln('g','<span class="ctr">TOTAL H.T.</span>','(e+f)',R3('rev','gn'))}
   ${ln('h','<span class="ctr">T.V.A.</span>','',auto?cells(AL):R3('tvaRev'))}
