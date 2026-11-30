@@ -1642,7 +1642,7 @@ function alertes(a,R,o){const out=[];const M=num(a.montantMarche)+num(a.avenants
   if(p>100)out.push(['warn',`Cumul à ${nb(p,1)} % ${lab} : dépassement du montant`]);
   else if(p>=s)out.push(['warn',`Cumul à ${nb(p,1)} % ${lab} : seuil de ${nb(s,0)} % franchi`]);
   else out.push(['ok',`${nb(p,1)} % ${lab} — marge avant ${nb(s,0)} % : ${eur(M*s/100-o.cumTot.base)} HT`])}
- const sumST=a.intervenants.filter(i=>i.type!=='titulaire').reduce((x,i)=>x+num(i.montant),0);
+ const titA=titDe(a);const sumST=a.intervenants.filter(i=>i.type==='cot'||(i.type==='st'&&(!i.de||i.de===titA.id))).reduce((x,i)=>x+num(i.montant),0);
  a.intervenants.forEach(it=>{const c=o.cum[it.id].base,l=o.lignes[it.id];
   if(it.type==='titulaire'){if(M&&c>M-sumST+0.004)out.push(['warn',`${it.nom||'Titulaire'} : cumul supérieur à la dépense autorisée (${eur(M-sumST)})`])}
   else{if(num(it.montant)&&c>num(it.montant)+0.004)out.push(['warn',`${it.nom} : cumul ${eur(c)} supérieur au montant sous-traité (${eur(num(it.montant))})`]);
