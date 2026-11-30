@@ -1224,8 +1224,10 @@ function lireCertificat(lignes) {
   else if ((m = T.match(/Sous-?traitant\s*(?:\(paiement direct\))?\s*:\s*([^\n]+)/i))) { r.role = 'st'; r.nom = m[1].trim(); }
   if ((m = T.match(/TITULAIRE DU LOT\s*:\s*([^\n]+)/i))) { r.titulaire = m[1].replace(/\(sous-traitant[^)]*\)/i, '').trim(); if (/sous-traitant en paiement direct/i.test(m[1]) && r.role === 'titulaire') { r.role = 'st'; r.nom = r.titulaire; } if (!r.nom) r.nom = r.titulaire; }
   const nums = re => { const i = L.findIndex(l => re.test(l)); if (i < 0) return null; let v = montantsDans(L[i].replace(re, ' ').replace(/\(?[a-z]\s*\+\s*[a-z]\)?/gi, ' ').replace(/\d+(?:[.,]\d+)?\s*%/g, ' ')); if (!v.length && L[i + 1] && !/^[a-s]\s*[-–]?\s/i.test(L[i + 1])) v = montantsDans(L[i + 1]); return v; };
-  const b = nums(/PRESTATIONS\s+R[ÉE]ALIS[ÉE]ES\s+H\.?\s*T/i); if (b && b.length) r.base = b;
-  let e = nums(/R[ÉE]VISION DES PRIX/i); if (!e || !e.length) e = nums(/TOTAL\s+H\.?\s*T\.?\s*\(\s*e\s*\+\s*f\s*\)/i); r.rev = e && e.length ? e : [0, 0, 0];
+  // exports Chorus où seuls les repères a, b, c… sont lisibles (libellés en image) : « b  11 344.69  6 775.02  4 569.67 »
+  const parLettre = k => { const l = L.find(x => new RegExp('^' + k + '\\s+-?\\d').test(x)); return l ? montantsDans(l.slice(1)) : null; };
+  let b = nums(/PRESTATIONS\s+R[ÉE]ALIS[ÉE]ES\s+H\.?\s*T/i); if (!b || !b.length) b = parLettre('b'); if (b && b.length) r.base = b;
+  let e = nums(/TOTAL\s+H\.?\s*T\.?\s*\(\s*e\s*\+\s*f\s*\)/i); if (!e || !e.length) e = parLettre('g'); if (!e || !e.length) e = nums(/R[ÉE]VISION DES PRIX/i); r.rev = e && e.length ? e : [0, 0, 0];
   const mm = nums(/R[ÉE]SORPTION DE L.AVANCE FORFAITAIRE/i); if (mm && mm.length) r.remb = mm.length >= 4 ? mm[mm.length - 3] : mm[0];
   const rg = nums(/RETENUE DE GARANTIE/i); if (rg && rg.length) r.rg = rg[0];
   const p = nums(/SOMME\s+[ÀA]\s+PAYER/i); if (p && p.length) r.apayer = p[p.length - 1];
@@ -1660,9 +1662,9 @@ function appliquerRevisions(a,revs){const out=[];if(!revs.length)return out;cons
    const ec=[];if(rv.mo&&P.mo&&rv.mo!==P.mo)ec.push(`Mo ${ml(rv.mo)} dans l’annexe, ${ml(P.mo)} dans l’affaire`);T.forEach(t=>{const i=noms.indexOf(t.nom);if(i>=0&&rv.i0[i]!=null&&num(t.i0)&&Math.abs(num(t.i0)-rv.i0[i])>0.001)ec.push(`${t.nom} o = ${nbs(rv.i0[i])} dans l’annexe, ${nbs(num(t.i0))} dans l’affaire`)});if(ec.length)out.push(`${rv.fichier} : ${ec.join(' ; ')} — à vérifier (onglet Prix & formule)`)}
   rv.retenus.forEach(x=>{let d=a.decomptes.find(y=>String(y.num)===String(x.num));if(!d){if(!/^\d+$/.test(String(x.num))){out.push(`${rv.fichier} : décompte n°${x.num} absent de l’affaire — indices non repris`);return}d={id:uid(),num:String(x.num),mois:x.mois||today().slice(0,7),date:today(),solde:false,idx:{},montants:{},penalites:''};a.decomptes.push(d);a.decomptes.sort((p,q)=>(+p.num||0)-(+q.num||0));out.push(`Décompte n°${x.num} créé (montants à saisir ou certificat à importer)`)}
    d.idx=d.idx||{};x.idx.forEach((v,i)=>{const nom=(x.idx.length===noms.length?noms[i]:null)||(P.termes.find(t=>nz(t.nom)===nz(v.nom))||{}).nom;if(nom&&v.v!=null)d.idx[nom]=v.v});if(!d.mois&&x.mois)d.mois=x.mois;
-   d._revImp={fichier:rv.fichier,pct:x.pct,rev:x.rev,corrige:x.corrige};
+   d._revImp={fichier:rv.fichier,pct:x.pct,rev:x.rev,corrige:x.corrige};if(x.mois&&d.mois&&x.mois!==d.mois&&!d.solde)out.push(`⚠ Décompte n°${x.num} : facture ${d.dateEmission?'du '+dcourt(d.dateEmission):'de '+ml(d.mois)} mais annexe de révision « ${ml(x.mois)} » — vérifie la date de facture du certificat`);
    out.push(`Décompte n°${x.num} (${ml(x.mois)}${x.moisIdx?', indices '+(/^[aeiouy]/i.test(ml(x.moisIdx))?'d’':'de ')+ml(x.moisIdx):''}) : ${x.idx.map((v,i)=>(noms[i]||v.nom)+' = '+nbs(v.v)).join(', ')}${x.corrige?' — version corrigée retenue':''}`)})});
- return out}
+ return [...new Set(out)]}
 
 async function importerCertificats(a,files){const lus=[],ignores=[],avs=[],revs=[];let revRep=[];
  for(const f of files){try{const lg=await lignesFichier(f);const rv=lireRevision(lg);if(rv&&rv.retenus.length){rv.fichier=f.name;revs.push(rv)}const r=lireCertificat(lg);if(!r){if(!rv)ignores.push(`${f.name} : ni certificat de paiement ni annexe de révision lisible`);continue}r.fichier=f.name;
@@ -1676,7 +1678,9 @@ async function importerCertificats(a,files){const lus=[],ignores=[],avs=[],revs=
  const vus={};
  lus.forEach(r=>{let it=trouverIntervenant(a,r);if(it&&it.type==='titulaire'&&!it.nom&&(r.titulaire||r.nom))it.nom=r.titulaire||r.nom;if(r.role!=='titulaire'&&r.titulaire&&!titDe(a).nom)titDe(a).nom=r.titulaire;if(!it){it={id:uid(),nom:r.nom,type:r.role==='cot'?'cot':'st',banque:'',iban:'',montant:'',autoliq:r.role==='st'&&r.autoliq};a.intervenants.push(it);crees.push(it.nom)}r.it=it;
   let d=a.decomptes.find(x=>String(x.num)===String(r.sit));if(!d){d={id:uid(),num:String(r.sit),mois:(r.emise||'').slice(0,7),dateEmission:r.emise,dateReception:r.recue,date:r.dateCert||'',facture:'',solde:false,idx:{},montants:{},penalites:'',note:''};a.decomptes.push(d)}
-  else{d.dateEmission=d.dateEmission||r.emise;d.dateReception=d.dateReception||r.recue;d.date=d.date||r.dateCert;d.mois=d.mois||(r.emise||'').slice(0,7)}
+  else{if(r.emise)d.dateEmission=r.emise;if(r.recue)d.dateReception=r.recue;if(r.dateCert)d.date=r.dateCert}
+  /* mois de facturation = mois de la date de facture (sauf décompte de solde, laissé tel quel s'il est déjà renseigné) */
+  {const ma=moisAttendu(a,d);if(ma)d.mois=ma.m}
   d.montants[it.id]=a.saisie==='mois'?num(r.base[2]):num(r.base[0]);
   d.fige=d.fige||{le:today(),prim:{},importe:true};d.fige.prim[it.id]={base:num(r.base[0]),rev:num(r.rev[0]),pen:0,remb:num(r.remb)};d.certImp=d.certImp||{};d.certImp[it.id]=r.cert;
   const k=d.num+'|'+it.id;if(vus[k])ignores.push(`Situation ${d.num} – ${it.nom} : deux certificats (${vus[k]} et ${r.fichier}), le second est retenu`);vus[k]=r.fichier;r.d=d});
@@ -1720,11 +1724,14 @@ function vDecomptes(){const a=A(),P=a.prix,R=calc(a);const multi=a.intervenants.
   <p class="hint" style="margin:12px 0 6px">${a.saisie==='cumul'?'Montant HT <b>cumulé</b> de chaque intervenant (valeur de base, hors révision) — laisser vide = inchangé':'Montant HT des travaux <b>du mois</b> (valeur de base, hors révision)'}</p>
   <div class="grid">${a.intervenants.map(it=>`<label class="f">${it.type==='titulaire'?'Titulaire':'S-T'} ${esc(it.nom)}${NI(`decomptes.${n}.montants.${it.id}`,d.montants&&d.montants[it.id],{al:'Montant HT',ph:a.saisie==='cumul'&&n?'inchangé':''})}${a.saisie==='cumul'&&o.lignes[it.id].base?`<span style="font-weight:500">mois : ${eur(o.lignes[it.id].base)}</span>`:''}</label>`).join('')}
    <label class="f">Pénalités (€, déduites)${NI(`decomptes.${n}.penalites`,d.penalites,{al:'Pénalités'})}</label></div>
+  ${(()=>{const ma=moisAttendu(a,d);return ma&&d.mois&&d.mois!==ma.m?`<p style="margin:8px 0 0"><span class="pill warn">Mois de la facture (${esc(ml(d.mois))}) différent du mois attendu (${esc(ma.src)})</span> <button class="btn sm" data-a="moisFact" data-i="${n}">Prendre ${esc(ml(ma.m))}</button></p>`:''})()}
   ${idx}
   <label class="f" style="margin-top:10px">Note (reprise sur la feuille de révision)<input data-p="decomptes.${n}.note" value="${esc(d.note)}" placeholder="Motif de la correction"></label>
   ${d.fige?`<div class="card" style="background:#f6f6f8;margin:12px 0 0;padding:12px"><div class="row" style="justify-content:space-between"><span><span class="pill ok">Certifié — montants figés</span> ${d.fige.le?'le '+dcourt(d.fige.le):''}</span><button class="btn sm" data-a="defige" data-i="${n}">Défiger</button></div>
    <p class="hint" style="margin:8px 0">Montants cumulés réellement certifiés (servent d'« antérieur » au décompte suivant). Corrige-les si besoin pour reprendre un chantier en cours.</p>
    <div class="grid">${a.intervenants.map(it=>`<label class="f">Travaux HT cumulés — ${esc(it.nom||'?')}${NI(`decomptes.${n}.fige.prim.${it.id}.base`,d.fige.prim[it.id]&&d.fige.prim[it.id].base)}</label>${P.type!=='ferme'?`<label class="f">Révision HT cumulée certifiée — ${esc(it.nom||'?')}${NI(`decomptes.${n}.fige.prim.${it.id}.rev`,d.fige.prim[it.id]&&d.fige.prim[it.id].rev)}</label>`:''}`).join('')}</div>
+   ${(()=>{const dif=a.intervenants.filter(it=>{const fb=d.fige.prim[it.id];if(!fb)return false;const v=d.montants&&d.montants[it.id];if(v===''||v==null)return false;const cu=a.saisie==='cumul'?num(v):num(o.cum[it.id]&&o.cum[it.id].base);return a.saisie==='cumul'&&Math.abs(cu-num(fb.base))>0.005});
+    return dif.length?`<p style="margin:8px 0 0"><span class="pill warn">Montant cumulé saisi au-dessus (${dif.map(it=>eur(num(d.montants[it.id]))).join(', ')}) différent des travaux certifiés (${dif.map(it=>eur(num(d.fige.prim[it.id].base))).join(', ')})</span> <button class="btn sm" data-a="repCert" data-i="${n}">Reprendre les montants certifiés</button></p>`:''})()}
    ${o.ecart?`<p style="margin:8px 0 0"><span class="pill warn">Écart avec le calcul actuel : ${eur(o.ecart)} TTC — régularisé sur le décompte suivant</span></p>`:''}</div>`:''}
   <div class="sum"><span>Travaux HT <b>${eur(o.Mtot)}</b></span>
   ${P.type!=='ferme'?`<span>${P.type==='revision'?'Révision':'Actualisation'} ${o.manque?'<span class="pill warn">indices manquants</span>':`<b>${nb(o.x,3)}</b> → <b>${eur(o.revTot)}</b> (présent décompte : <b>${eur(o.tot.rev)}</b>)`}${P.paiement==='solde'&&P.type==='revision'&&!d.solde?' <span class="pill">payée au solde</span>':''}</span>`:''}
@@ -2103,7 +2110,8 @@ $('#app').addEventListener('input',e=>{const el=e.target,p=el.dataset.p;if(!p)re
  if(/^prix\.termes\.\d+\.nom$/.test(p)){const i=+p.split('.')[2],old=a.prix.termes[i].nom;a.decomptes.forEach(d=>{if(d.idx&&old in d.idx){d.idx[v]=d.idx[old];delete d.idx[old]}})}
  if(p==='saisie'){convertirSaisie(a,v);save();return}
  setP(a,p,v);delete a._exemple;
- const me=p.match(/^decomptes\.(\d+)\.dateEmission$/);if(me&&v&&+v.slice(0,4)>=1990){a.decomptes[+me[1]].mois=v.slice(0,7);const mf=document.querySelector(`#app [data-p="decomptes.${me[1]}.mois"]`);if(mf&&mf!==el)mf.value=v.slice(0,7)}
+ const me=p.match(/^decomptes\.(\d+)\.dateEmission$/);if(me&&v&&+v.slice(0,4)>=1990){const dd=a.decomptes[+me[1]];const ma=moisAttendu(a,dd);dd.mois=ma?ma.m:v.slice(0,7);v=dd.mois;const mf=document.querySelector(`#app [data-p="decomptes.${me[1]}.mois"]`);if(mf&&mf!==el)mf.value=v}
+ {const ms=p.match(/^decomptes\.(\d+)\.solde$/);if(ms){const dd=a.decomptes[+ms[1]];const ma=moisAttendu(a,dd);if(ma)dd.mois=ma.m}}
  libLearn(a);save();if(p==='nom')renderHeader()});
 $('#app').addEventListener('change',async e=>{const el=e.target;
  if(el.id==='cN'){S.cN=+el.value;render();return}
@@ -2148,6 +2156,8 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  if(act==='delT'){a.prix.termes.splice(i,1);render()}
  if(act==='addI'){a.intervenants.push({id:uid(),nom:'',type:'st',autoliq:true});render()}
  if(act==='delI'){a.intervenants.splice(i,1);render()}
+ if(act==='repCert'){const d=a.decomptes[i];a.intervenants.forEach(it=>{const fb=d.fige&&d.fige.prim[it.id];if(fb)d.montants[it.id]=num(fb.base)});render();return}
+ if(act==='moisFact'){const d=a.decomptes[i];const ma=moisAttendu(a,d);if(ma)d.mois=ma.m;render();return}
  if(act==='normCoef'){const w=poidsT(a.prix);a.prix.termes.forEach((k,i)=>k.coef=w[i]);render();return}
  if(act==='addD'){const l=a.decomptes[a.decomptes.length-1];a.decomptes.push({id:uid(),num:String(a.decomptes.length+1),mois:l?addMonths(l.mois,1):today().slice(0,7),date:today(),solde:false,idx:{},montants:{},penalites:''});render();scrollTo(0,document.body.scrollHeight)}
  if(act==='delD'){if(b.dataset.ok){a.decomptes.splice(i,1);render()}else{b.dataset.ok=1;b.textContent='Confirmer'}}
@@ -2235,6 +2245,8 @@ function resumeOS(o){const p=[];if(o.prep)p.push('préparation '+dmy(o.prep));if
  return p.join(' · ')||(o.motif||'—')}
 const pron=R=>R.prononcee||'vierge';const presMoa=R=>R.moaPres||(R.moaNom?'rep':R._v2===false?'moa':'vierge');const presEnt=R=>R.ent||'vierge';
 function recs(a){if(a.receptions)a.receptions.forEach(r=>{if(!r.id)r.id=uid()});if(!a.receptions){a.receptions=a.reception&&Object.keys(a.reception).length?[a.reception]:[{}];delete a.reception}return a.receptions}
+/* mois de facturation attendu : mois de la date de facture, ou pour le décompte de solde mois du PV de réception */
+function moisAttendu(a,d){if(d.solde){const r=recGen(a);if(r.date)return {m:r.date.slice(0,7),src:'PV de réception du '+dcourt(r.date)}}return d.dateEmission?{m:d.dateEmission.slice(0,7),src:'date de facture '+dcourt(d.dateEmission)}:null}
 function recGen(a){const L=recs(a);return L.filter(r=>!r.partielle&&r.date).pop()||L.filter(r=>!r.partielle).pop()||{}}
 function recIdx(a){const L=recs(a);return Math.min(Math.max(0,S.recI||0),L.length-1)}
 function penaliteInfo(a){const C=calcOSa(a),R=recGen(a),P=a.pen||{};const fin=P.dateRef||C.fin;
