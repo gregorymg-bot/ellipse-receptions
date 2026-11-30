@@ -133,7 +133,8 @@ body.chantier header.top .btn,body.chantier header.top label.btn,body.chantier h
 <div id="print"></div>
 <script>
 /* ===== Noyau de calcul (testable sous Node) ===== */
-const r2 = v => Math.round((v + Math.sign(v) * 1e-9) * 100) / 100;
+/* arrondi au centime comme ARRONDI d'Excel : demi-centime arrondi en s'éloignant de zéro, sans les erreurs de virgule flottante (1,005 → 1,01 ; −1,005 → −1,01) */
+const r2 = v => { v = +v || 0; const a = Math.abs(v); return (v < 0 ? -1 : 1) * Math.round(+(a * 100).toPrecision(12)) / 100 || 0; };
 /* Règle des modèles ELLIPSE : SI(C>1 ; ARRONDI.SUP(C-1;3) ; ARRONDI.INF(C-1;3)) = arrondi au millième vers +∞ */
 const ceil3 = x => Math.ceil(x * 1000 - 1e-7) / 1000;
 const num = v => (v === '' || v == null || isNaN(v)) ? 0 : +v;
@@ -174,7 +175,8 @@ function deriver(a, prim) {
     const base = r2(num(p.base)), rev = r2(num(p.rev)), ht = r2(base + rev);
     const auto = i.type !== 'titulaire' && i.type !== 'cot' && !!i.autoliq;
     if (auto) autoliq = r2(autoliq + r2(ht * tva));
-    out[i.id] = { base, rev, revPaye: rev, ht, tva: auto ? 0 : r2(ht * tva), tvaBase: auto ? 0 : r2(base * tva), tvaRev: auto ? 0 : r2(rev * tva), auto, autoliq: 0, pen: r2(num(p.pen)), remb: r2(num(p.remb)) };
+    const tB = auto ? 0 : r2(base * tva), tR = auto ? 0 : r2(rev * tva);
+    out[i.id] = { base, rev, revPaye: rev, ht, tva: r2(tB + tR), tvaBase: tB, tvaRev: tR, auto, autoliq: 0, pen: r2(num(p.pen)), remb: r2(num(p.remb)) };
   });
   out[tit.id].autoliq = autoliq;
   ints.forEach(i => { const L = out[i.id]; L.brut = r2(L.ht + L.tva + L.autoliq); L.rg = r2(L.brut * rg); L.net = r2(L.brut - L.rg - L.pen - L.remb); });
@@ -210,8 +212,8 @@ function calc(a) {
     if (P.type === 'revision') { if (P.annuelle && moisIdx(a, d) === '') { x = 0; C = 1; } else { const c = coefficient(P, d.idx); if (c) { x = c.x; C = c.C; } else manque = true; } }
     else if (P.type === 'actualisation') { if (xAct == null) manque = true; else x = xAct; }
     x = x || 0;
-    const revMoisBrut = Mtot * x; revTotBrut += revMoisBrut;
-    ints.forEach(i => { revBrut[i.id] += M[i.id] * x; });
+    const revMoisBrut = Mtot * x; revTotBrut = r2(revTotBrut + r2(revMoisBrut));
+    ints.forEach(i => { revBrut[i.id] = r2(revBrut[i.id] + r2(M[i.id] * x)); });
     // révision cumulée arrondie une seule fois (comme les feuilles de révision)
     const revCum = {}; let sST = 0;
     ints.forEach(i => { if (i !== tit) { revCum[i.id] = r2(revBrut[i.id]); sST = r2(sST + revCum[i.id]); } });
@@ -1056,7 +1058,6 @@ function lireAccostage(lignes) {
     if (pu == null || mBC == null || mEXE == null) continue;
     const it = { n, des: des.join(' ').replace(/\s+/g, ' ').trim(), u: String(t0[u0]).trim(), pu, bc: mBC, exe: mEXE, qBC: pu ? Math.round(mBC / pu * 1000) / 1000 : 0, qEXE: pu ? Math.round(mEXE / pu * 1000) / 1000 : 0, chap: chap.code, chapNom: chap.nom, section }; items.push(it); suite = multi ? it : null;
   }
-  const r2 = x => Math.round(x * 100) / 100;
   const chapDe = it => { if (/^PN/i.test(it.n)) return 'PN'; const v = parseFloat(it.n); if (isNaN(v)) return it.chap; const c = Math.floor(v / 100) * 100; return c < 100 ? '000' : String(c); };
   const nomDe = c => { if (c === 'PN') return 'PN – Prix nouveaux'; const h = chapitres.find(x => x.code === c || (c === '000' && /^0+$/.test(x.code))); return c + ' – ' + (h ? raccourcirChap(h.nom) : 'Chapitre ' + c); };
   const groupes = []; items.forEach(it => { const k = it.section === 'option' ? 'OPT' : chapDe(it); let g = groupes.find(x => x.k === k); if (!g) { g = { k, nom: it.section === 'option' ? 'Tranche optionnelle' : nomDe(k), bc: 0, exe: 0, option: it.section === 'option' }; groupes.push(g); } g.bc = r2(g.bc + it.bc); g.exe = r2(g.exe + it.exe); });
