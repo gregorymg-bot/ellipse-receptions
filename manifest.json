@@ -1,6 +1,6 @@
 {
- "name": "ELLIPSE – Situations et réceptions",
- "short_name": "ELLIPSE",
+ "name": "Gestion marché travaux ELLIPSE",
+ "short_name": "Marchés ELLIPSE",
  "start_url": "./",
  "scope": "./",
  "display": "standalone",
