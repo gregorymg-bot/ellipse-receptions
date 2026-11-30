@@ -156,11 +156,9 @@ function coefficient(prix, idx) {
   const t = prix.termes || [];
   if (!t.length) return null;
   let s = 0, sc = 0;
-  for (const k of t) {
-    const i0 = num(k.i0), i = num(idx && idx[k.nom]);
-    if (!i0 || !i) return null;
-    s += num(k.coef) * i / i0; sc += num(k.coef);
-  }
+  for (const k of t) { const i0 = num(k.i0), i = num(idx && idx[k.nom]); if (!i0 || !i) return null; sc += num(k.coef); }
+  // coefficients ramenés à une somme de 1 (ex. 0,88 saisi pour un index seul, ou 0,352 / 0,264 / 0,264 déjà multipliés par la partie variable)
+  for (const k of t) s += (sc > 0 ? num(k.coef) / sc : num(k.coef)) * num(idx[k.nom]) / num(k.i0);
   const fixe = num(prix.fixe);
   const C = fixe + (1 - fixe) * s;
   return { C, x: ceil3(C - 1), sommeCoef: sc };
@@ -1583,7 +1581,9 @@ function bandeauIndex(a){if(a.prix.type==='ferme')return '';const r0=AUTO.res[a.
  if(r&&!r.ecarts.length&&!r.manquants.length&&!AUTO.echec)out.push('<span class="pill ok">Index vérifiés avec l\'INSEE</span>');
  return out.length?`<div class="row" style="gap:8px;margin:0 0 12px">${out.join(' ')}</div>`:''}
 const idxInfo=nm=>IDX_ARRETES[nm]?`<span class="pill warn">${esc(nm)} : ${IDX_ARRETES[nm]}</span>`:IDX[nm]?`<span class="hint" style="margin:0">${esc(IDX[nm])}</span>`:IDBANK[nm]?'<span class="hint" style="margin:0">Index du bâtiment (base 2010)</span>':nm?'<span class="pill warn">Index non reconnu : vérifie le nom</span>':'';
-function fTxt(P){if(!P.termes.length)return '—';const f=nbs(P.fixe);const dd=num(P.decalage)?'d−'+num(P.decalage):'n';const inn=P.termes.map(k=>`${nbs(k.coef)} × ${k.nom}(${dd})/${k.nom}(0)`).join(' + ');
+const coefAbs=P=>{const sc=P.termes.reduce((x,k)=>x+num(k.coef),0),f=num(P.fixe);return f>0&&P.termes.length>1&&Math.abs(sc-(1-f))<0.005};
+const poidsT=P=>{const sc=P.termes.reduce((x,k)=>x+num(k.coef),0);return P.termes.map(k=>sc>0?+(num(k.coef)/sc).toFixed(4):num(k.coef))};
+function fTxt(P){if(!P.termes.length)return '—';const f=nbs(P.fixe);const dd=num(P.decalage)?'d−'+num(P.decalage):'n';const w=poidsT(P);if(coefAbs(P))return `C = ${f} + `+P.termes.map(k=>`${nbs(num(k.coef))} × ${k.nom}(${dd})/${k.nom}(0)`).join(' + ');const inn=P.termes.map((k,i)=>`${w.length>1||w[i]!==1?nbs(w[i])+' × ':''}${k.nom}(${dd})/${k.nom}(0)`).join(' + ');
  return num(P.fixe)?`C = ${f} + ${nbs(+(1-num(P.fixe)).toFixed(4))} × (${inn})`:`C = ${inn}`}
 function vPrix(){const a=A(),P=a.prix;const s=P.termes.reduce((x,k)=>x+num(k.coef),0);
  const act=P.type==='actualisation';const mD=addMonths(P.moisDebut,-num(P.decalage));
@@ -1607,7 +1607,7 @@ ${P.type==='revision'?`<label class="row" style="gap:6px;min-height:40px;grid-co
 ${P.termes.map((k,i)=>`<tr><td style="min-width:220px"><input list="idxList" data-p="prix.termes.${i}.nom" data-re="1" value="${esc(k.nom)}" aria-label="Index"><div style="margin-top:3px">${idxInfo(k.nom)}</div></td><td>${NI(`prix.termes.${i}.coef`,k.coef,{al:'Coefficient'})}</td><td>${NI(`prix.termes.${i}.i0`,k.i0,{al:'Valeur Mo'})}</td><td><button class="btn sm del" data-a="delT" data-i="${i}">Retirer</button></td></tr>`).join('')}
 </tbody></table></div>
 <div class="row" style="margin-top:10px"><button class="btn sm" data-a="addT">+ Ajouter un index</button>
-${Math.abs(s-1)>0.0005?`<span class="pill warn">La somme des coefficients vaut ${nb(s,4)} au lieu de 1</span>`:'<span class="pill ok">Somme des coefficients = 1</span>'}</div>
+${coefAbs(P)?`<span class="pill ok">Part fixe ${nbs(P.fixe)} + coefficients ${nb(s,4)} = 1</span>`:Math.abs(s-1)>0.0005&&!(P.termes.length===1&&Math.abs(s-(1-num(P.fixe)))<0.005)?`<span class="pill warn">La somme des coefficients vaut ${nb(s,4)} au lieu de 1 : le calcul les ramène à 1 (${esc(poidsT(P).map(x=>nbs(x)).join(' + '))})</span> <button class="btn sm" data-a="normCoef">Corriger les coefficients</button>`:`<span class="pill ok">${num(P.fixe)?`Part fixe ${nbs(P.fixe)} + part variable ${nbs(+(1-num(P.fixe)).toFixed(4))} = 1`:'Somme des coefficients = 1'}</span>`}</div>
 <p class="hint" style="margin:12px 0 4px">Formule appliquée (variation arrondie au millième, comme tes modèles) :</p><div class="formula">${esc(fTxt(P))}</div>
 </div>${actBlock}`}`}
 
@@ -1702,7 +1702,7 @@ document.addEventListener('change',async e=>{const el=e.target;if(!el.dataset||!
 
 function vDecomptes(){const a=A(),P=a.prix,R=calc(a);const multi=a.intervenants.length>1;
  const cards=R.rows.map((o,n)=>{const d=o.d;
-  const idx=P.type==='revision'?`<p class="hint" style="margin:10px 0 6px">Facture ${deM(d.mois)} − ${num(P.decalage)} mois → index ${deM(o.moisIdx).replace(/^(d'|de )(.*)$/,'$1<b>$2</b>')}</p><div class="grid">${P.termes.map(k=>`<label class="f">${esc(k.nom)}${NI(`decomptes.${n}.idx.${k.nom}`,d.idx&&d.idx[k.nom],{al:k.nom})}</label>`).join('')}</div>`:'';
+  const idx=P.type==='revision'?`<p class="hint" style="margin:10px 0 6px">Facture ${deM(d.mois)} − ${num(P.decalage)} mois → index ${deM(o.moisIdx).replace(/^(d'|de )(.*)$/,'$1<b>$2</b>')}</p><div class="grid">${P.termes.map(k=>`<label class="f">${esc(k.nom)} (d−${num(P.decalage)})${NI(`decomptes.${n}.idx.${k.nom}`,d.idx&&d.idx[k.nom],{al:k.nom})}<span class="hint" style="margin:2px 0 0;font-weight:400">Mo ${esc(ml(P.mo))} : <b>${num(k.i0)?nbs(k.i0):'non renseigné'}</b></span></label>`).join('')}</div>${o.manque?'':`<p class="hint" style="margin:4px 0 0">Coefficient ${nb(o.C,6)} → variation ${o.x>=0?'+':''}${nb(o.x*100,1)} %</p>`}`:'';
   return `<div class="card dec"><div class="dec-h"><b>Décompte n° ${esc(d.num)}${d.solde?' <span class="pill mg">Solde</span>':''}</b>
   <div class="row"><button class="btn sm pri" data-a="pdf" data-i="${n}">Importer la situation PDF</button><button class="btn sm" data-a="viser" data-i="${n}" title="Tamponner et signer chaque page de la situation de l'entreprise">Viser la situation PDF</button><button class="btn sm" data-a="voir" data-i="${n}">Certificats</button><button class="btn sm" data-a="chorus" data-i="${n}" title="Situation visée + révision + certificat en un seul PDF nommé pour Chorus Pro">Export Chorus Pro</button>${d.fige?'':`<button class="btn sm" data-a="fige" data-i="${n}" title="À faire une fois le certificat signé : les montants ne bougeront plus">Figer (certifié)</button>`}<button class="btn sm del" data-a="delD" data-i="${n}">Supprimer</button></div></div>
   <div class="grid">
@@ -2002,20 +2002,37 @@ function docEcl(a,R,n){const o=R.rows[n];if(!o)return '<p>Aucun décompte.</p>';
 function revTitre(a){const lot=a.lot?(/^lot/i.test(a.lot)?a.lot:'Lot '+a.lot):'';const tit=(a.intervenants.find(i=>i.type==='titulaire')||{}).nom;return `<p style="font-size:13pt;font-weight:bold;margin:0 0 2mm">$T</p><p style="margin:0 0 2mm"><b>${esc(a.moa)}</b><br>${esc(a.chantier).replace(/\n/g,'<br>')}${lot?' — '+esc(lot):''}<br>${tit?esc(tit)+' — ':''}${esc(a.marche)}</p>`}
 function idxLine(P,vals,lab){return P.termes.map(k=>`${esc(k.nom)} ${lab} = ${nbs(vals&&vals[k.nom])}`).join(' &nbsp;·&nbsp; ')}
 function fNum(P,vals,C){const inn=P.termes.map(k=>`${nbs(k.coef)} × ${nbs(vals[k.nom])}/${nbs(k.i0)}`).join(' + ');return (num(P.fixe)?`${nbs(P.fixe)} + ${nbs(+(1-num(P.fixe)).toFixed(4))} × (${inn})`:inn)+` = ${nb(C,6)}`}
-function docRev(a,R,n){const P=a.prix;if(P.type!=='revision')return '<p>Ce marché n\'est pas en prix révisables (onglet Prix & formule).</p>';
- const rows=R.rows.slice(0,n+1);let tot=0;
- const blocs=rows.map(o=>{tot+=o.revTot;return `<div class="blk"><b class="t">${o.d.solde?'Solde':'Décompte n° '+esc(o.d.num)} — situation ${deM(o.d.mois)}</b>
- Mois d − ${num(P.decalage)} = ${ml(o.moisIdx)} &nbsp;:&nbsp; ${idxLine(P,o.d.idx,'(d−'+num(P.decalage)+')')}<br>
- ${o.manque?'<i>Indices manquants</i>':`Formule : <span class="fx">${fNum(P,o.d.idx,o.C)}</span> &nbsp;soit&nbsp; <b>${nb(o.x,3)}</b>
- <table class="nb"><tr><td style="width:55%">Révision du décompte :</td><td class="r">${nb(o.Mtot)} × ${nb(o.x,3)} =</td><td class="r" style="width:22%"><b>${nb(r2(o.revMoisBrut))} €</b></td></tr></table>`}${o.d.note?`<div class="small"><i>${esc(o.d.note)}</i></div>`:''}${o.d.fige&&o.d.fige.prim&&Math.abs(r2(o.cumTot.rev)-r2(o.cumCalc&&Object.values(o.cumCalc).reduce((s,x)=>s+x.rev,0)))>0.004?`<div class="small"><i>Révision cumulée certifiée à ce décompte : ${nb(o.cumTot.rev)} € HT — l'écart est régularisé sur le décompte suivant.</i></div>`:''}</div>`}).join('');
- tot=r2(rows.reduce((s,o)=>s+o.revMoisBrut,0));const tv=r2(tot*num(a.tva)/100);
- const last=rows[rows.length-1],antRev=last?r2(last.antTot.rev):0,curRev=last?r2(last.cumTot.rev):0;
- return `<img class="logo" src="${LOGO}" alt="">${revTitre(a).replace('$T','Révision des prix')}
- <div class="blk">Mois Mo = <b>${ml(P.mo)}</b> &nbsp;:&nbsp; ${P.termes.map(k=>`${esc(k.nom)}(0) = ${nbs(k.i0)}`).join(' &nbsp;·&nbsp; ')}<br>Formule de révision : <span class="fx">${esc(fTxt(P))}</span><br><span class="small">Variation arrondie au millième supérieur.</span></div>
- ${blocs}
- <table style="width:60%;margin-left:40%"><tr><td>Montant H.T de la révision</td>${td(tot)}</tr><tr><td>T.V.A ${nb(num(a.tva),1)} %</td>${td(tv)}</tr><tr class="tot"><td>Montant TTC de la révision</td>${td(tot+tv)}</tr></table>
- ${last&&antRev?`<table style="width:60%;margin-left:40%"><tr><td>Révision H.T. déjà certifiée (décomptes antérieurs)</td>${td(antRev)}</tr><tr class="tot"><td>Révision H.T. du décompte n° ${esc(last.d.num)}</td>${td(r2(curRev-antRev))}</td></tr></table>`:''}
- <div class="sig"><div></div>${sigMoe(a,(rows[rows.length-1]||{}).d?.date||today())}</div>`}
+function docRev(a,R,n,id){const P=a.prix;if(P.type!=='revision')return '<p>Ce marché n\'est pas en prix révisables (onglet Prix & formule).</p>';
+ const it1=id&&a.intervenants.length>1?a.intervenants.find(i=>i.id===id):null;const base=o=>it1?num(o.M&&o.M[it1.id]):o.Mtot,revB=o=>it1?r2(base(o)*o.x):r2(o.revMoisBrut);
+ const rows=R.rows.slice(0,n+1).filter(o=>!it1||base(o)),T=P.termes,w=poidsT(P),dc=num(P.decalage),dl3='d-'+dc,multi=T.length>1;
+ const mc=ym=>{if(!ym)return '—';const[y,m]=ym.split('-');return MOIS[+m-1].toLowerCase()+'-'+y.slice(2)};
+ const nm=k=>esc(String(k.nom).replace(/^([A-Z]+)\s?(\d)/,multi?'$1 $2':'$1$2'));
+ const fr=(h,b)=>`<span class="rvf"><span>${h}</span><span>${b}</span></span>`;
+ const corps=vals=>{const t=T.map((k,i)=>`${multi||w[i]!==1?`<span class="rvc">${nbs(w[i])}</span>`:''}${vals?fr(nbs(vals[k.nom]),nbs(k.i0)):fr(nm(k)+' '+dl3,nm(k)+' o')}`).join('<span class="rvo">+</span>');return multi?`<span class="rvb">${t}</span>`:t};
+ const abs=false;const corpsA=vals=>T.map(k=>`<span class="rvc">${nbs(num(k.coef))}</span><span class="rvo">x</span>${vals?fr(nbs(vals[k.nom]),nbs(k.i0)):fr(nm(k)+' '+dl3,nm(k)+' o')}`).join('<span class="rvo">+</span>');
+ const fx=vals=>abs?`<span class="rvc">${nbs(P.fixe)}</span><span class="rvo">+</span>${corpsA(vals)}`:`${num(P.fixe)?`<span class="rvc">${nbs(P.fixe)}</span><span class="rvo">+</span><span class="rvc">${nbs(+(1-num(P.fixe)).toFixed(4))}</span><span class="rvo">x</span>`:''}${corps(vals)}`;
+ const pc=x=>nb(x*100,1)+'%';
+ const lg=(l,c,cls)=>`<tr${cls?` class="${cls}"`:''}><td class="rl">${l}</td><td class="re">${c==null?'':'='}</td><td>${c==null?'':c}</td></tr>`;
+ const idxL=(vals,suf)=>multi?T.map(k=>`<b>${nm(k)} ${suf} :</b> <b>${nbs(vals&&vals[k.nom])}</b>`).join('<span style="display:inline-block;width:6mm"></span>'):'';
+ let h=`<table class="rvt">${lg('Mois Mo',`${mc(P.mo)}${multi?'<span style="display:inline-block;width:8mm"></span>'+T.map(k=>`<b>${nm(k)} o :</b> <b>${nbs(k.i0)}</b>`).join('<span style="display:inline-block;width:6mm"></span>'):''}`)}
+ ${multi?'':lg(`<b>${nm(T[0]||{nom:''})} o</b>`,`<b>${nbs((T[0]||{}).i0)}</b>`)}
+ ${lg('Formule de révision',fx(null),'rvx')}`;
+ rows.forEach(o=>{const d=o.d;const titre=d.solde?'Solde':'Décompte n° '+esc(d.num);
+  h+=`<tr class="rvs"><td colspan="3"></td></tr>${d.note?`<tr><td colspan="3" style="color:#c00;font-style:italic;font-weight:bold;padding-left:10mm">*${esc(d.note)}</td></tr>`:''}${lg(`<b>${titre}</b>`,`${mc(d.mois)}${multi?'':`<span style="display:inline-block;width:18mm"></span>${dl3} = <b>${mc(o.moisIdx)}</b>`}`)}
+  ${multi?lg('Mois '+dl3,`<b>${mc(o.moisIdx)}</b><span style="display:inline-block;width:8mm"></span>${idxL(d.idx,dl3)}`):lg(`<b>${nm(T[0]||{nom:''})} ${dl3}</b>`,`<b>${nbs(d.idx&&d.idx[(T[0]||{}).nom])}</b>`)}
+  ${o.manque?lg('Formule de révision','<i>indices manquants</i>'):lg('Formule de révision',`${fx(d.idx)}<span class="rvo">=</span>${nb(o.C,8)}<span class="rvo">soit</span>${pc(o.x)}`,'rvx')}
+  ${o.manque?'':`<tr><td></td><td></td><td><table class="rvr"><tr><td><b>Révision du décompte :</b></td><td class="r">${nb(base(o))} €</td><td>x</td><td class="r">${pc(o.x)}</td><td>=</td><td class="r">${nb(revB(o))} €</td></tr></table></td></tr>`}
+  ${d.fige&&d.fige.prim&&Math.abs(r2(o.cumTot.rev)-r2(o.cumCalc&&Object.values(o.cumCalc).reduce((s,x)=>s+x.rev,0)))>0.004?`<tr><td></td><td></td><td class="small"><i>Révision cumulée certifiée à ce décompte : ${nb(o.cumTot.rev)} € HT — l'écart est régularisé sur le décompte suivant.</i></td></tr>`:''}`});
+ h+='</table>';
+ const tot=r2(rows.reduce((s,o)=>s+(o.manque?0:revB(o)),0)),tv=r2(tot*num(a.tva)/100);
+ const tit=(a.intervenants.find(i=>i.type==='titulaire')||{}).nom||'';const lot=a.lot?(/^lot/i.test(a.lot)?a.lot:'Lot n°'+a.lot):'';
+ const chant=String(a.chantier||'').replace(/\s*[-–—]\s*Lot\s*n?°?\s*\d+[^\n]*$/i,'');
+ return `<style>.rvdoc{font-family:Arial,Helvetica,sans-serif;font-size:9.5pt}.rvdoc .rvh{text-align:center;margin:2mm 0 5mm}.rvdoc .rvh p{margin:1mm 0}.rvt{border-collapse:collapse;width:100%}.rvt td{border:0;padding:1.2mm 1mm;vertical-align:middle}.rvt td.rl{text-align:right;white-space:nowrap;width:30mm}.rvt td.re{width:6mm;text-align:center}.rvt tr.rvs td{height:3mm;padding:0}.rvf{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;font-size:8pt;margin:0 1mm}.rvf>span{padding:0 1.5mm;line-height:1.35}.rvf>span:first-child{border-bottom:.6pt solid #000}.rvc{display:inline-block;min-width:8mm;text-align:center}.rvo{display:inline-block;margin:0 2mm}.rvb{display:inline-block;border-left:1.6pt solid #000;border-right:1.6pt solid #000;padding:0 1.5mm}.rvr{border-collapse:collapse}.rvr td{border:0;padding:0 2mm 0 0;white-space:nowrap}.rvr td.r{text-align:right;min-width:16mm}.rvtot{border-collapse:collapse;margin:6mm 0 0 auto!important;width:62%!important}.rvtot td{border:0;padding:.8mm 1mm}.rvtot td.r{text-align:right;font-weight:bold}.rvtot tr:first-child td{border-top:.8pt solid #000}.rvtot tr:last-child td{border-bottom:.8pt solid #000;font-weight:bold}.rvsig{text-align:center;margin-top:8mm}.rvsig img{margin:1mm auto!important}</style>
+ <div class="rvdoc"><img class="logo" src="${LOGO}" alt="">
+ <div class="rvh"><p style="font-size:15pt;font-weight:bold">Révision des prix</p><p style="font-size:11pt;font-weight:bold">${esc(a.moa)}</p><p style="font-weight:bold">${esc(chant).replace(/\n/g,'<br>')}</p>${lot?`<p style="font-weight:bold">${esc(lot)}</p>`:''}<p style="font-weight:bold">****</p>${tit?`<p style="font-size:10.5pt;font-weight:bold">${esc(tit)}</p>`:''}${it1&&it1.nom!==tit?`<p style="font-weight:bold">${it1.type==='st'?'Sous-traitant':it1.type==='cot'?'Co-traitant':'Titulaire'} ${esc(it1.nom)}</p>`:''}</div>
+ ${h}
+ <table class="rvtot"><tr><td>Montant H.T de la révision</td><td class="r">${nb(tot)} €</td></tr><tr><td>T.V.A ${nb(num(a.tva),num(a.tva)%1?1:0)} %</td><td class="r">${nb(tv)} €</td></tr><tr><td>Montant TTC de la révision</td><td class="r">${nb(r2(tot+tv))} €</td></tr></table>
+ <div class="rvsig">${sigMoe(a,(rows[rows.length-1]||{}).d?.date||today())}</div></div>`}
 
 function docAct(a,R,n){const P=a.prix;if(P.type!=='actualisation')return '<p>Ce marché n\'est pas en prix actualisables (onglet Prix & formule).</p>';
  const c=coefficient(P,P.idxDebut);const rows=R.rows.slice(0,n+1);let tot=0;
@@ -2058,12 +2075,12 @@ function docDgd(a,R){const ints=a.intervenants,st=ints.some(i=>i.type!=='titulai
  <p style="margin:4mm 0 0">Le présent décompte est arrêté à la somme de :<br>${esc(enLettres(gen))}</p>
  <table style="width:100%;margin-top:4mm;border:0"><tr><td style="width:55%;border:0"></td><td style="border:0">A ${esc(a.lieuMoa||communeDe(a))}, le<br>${esc(a.signMoa||'Le Maire')}</td></tr></table>`}
 
-function docHTML(k,n,id){const a=A(),R=calc(a);if(k==='os'){const o=osDe(a).find(x=>x.id===S.docOS)||osTries(a.os).pop();return o?docOS(a,o):'<p>Aucun ordre de service : crée-les dans l’onglet « OS & réception ».</p>'}if(k==='regos')return docRegOS(a);if(k==='pvr')return docPVR(a,Math.min(S.docR||0,recs(a).length-1));if(k==='pvl')return (a.levees||[]).length?docPVL(a,Math.min(S.docL||0,a.levees.length-1)):'<p>Aucun PV de levée des réserves.</p>';if(k==='pen')return docPen(a);return ({cert:()=>{const o=R.rows[n];id=id||(o&&a.intervenants.find(i=>o.lignes[i.id].cert)||{}).id;return id?docCertI(a,R,n,id):'<p>Aucun certificat sur ce décompte (montants nuls).</p>'},recap:()=>docCert(a,R,n),obs:()=>docObs(a,R,n),ecl:()=>docEcl(a,R,n),rev:()=>docRev(a,R,n),act:()=>docAct(a,R,n),dgd:()=>docDgd(a,R)})[k]()}
+function docHTML(k,n,id){const a=A(),R=calc(a);if(k==='os'){const o=osDe(a).find(x=>x.id===S.docOS)||osTries(a.os).pop();return o?docOS(a,o):'<p>Aucun ordre de service : crée-les dans l’onglet « OS & réception ».</p>'}if(k==='regos')return docRegOS(a);if(k==='pvr')return docPVR(a,Math.min(S.docR||0,recs(a).length-1));if(k==='pvl')return (a.levees||[]).length?docPVL(a,Math.min(S.docL||0,a.levees.length-1)):'<p>Aucun PV de levée des réserves.</p>';if(k==='pen')return docPen(a);return ({cert:()=>{const o=R.rows[n];id=id||(o&&a.intervenants.find(i=>o.lignes[i.id].cert)||{}).id;return id?docCertI(a,R,n,id):'<p>Aucun certificat sur ce décompte (montants nuls).</p>'},recap:()=>docCert(a,R,n),obs:()=>docObs(a,R,n),ecl:()=>docEcl(a,R,n),rev:()=>docRev(a,R,n,id||(S.doc==='rev'&&S.docRI)||null),act:()=>docAct(a,R,n),dgd:()=>docDgd(a,R)})[k]()}
 function vDocs(){const a=A();S.doc=S.doc||'cert';if(S.docN==null||S.docN>=a.decomptes.length)S.docN=Math.max(0,a.decomptes.length-1);
  const R=calc(a);const certs=[];R.rows.forEach((o,n)=>a.intervenants.forEach(it=>{if(o.lignes[it.id].cert)certs.push({n,id:it.id,lab:`n° ${o.lignes[it.id].cert} — ${it.nom||'?'} (situation ${o.d.num})`})}));
  if(S.doc==='cert'&&!certs.some(c=>c.n===S.docN&&c.id===S.docI)){const c=certs.filter(c=>c.n===S.docN)[0]||certs[certs.length-1];if(c){S.docN=c.n;S.docI=c.id}}
  return `<div class="docbar"><label class="f">Document<select id="docK">${DOCS.map(([k,t])=>`<option value="${k}"${S.doc===k?' selected':''}>${t}</option>`).join('')}</select></label>
- ${S.doc==='os'?`<label class="f">OS<select id="docOS">${osTries(osDe(a)).map(o=>`<option value="${o.id}"${o.id===S.docOS?' selected':''}>n° ${esc(o.num)} du ${dmy(o.date)}</option>`).join('')}</select></label>`:S.doc==='pvr'&&recs(a).length>1?`<label class="f">PV<select id="docR">${recs(a).map((r,k)=>`<option value="${k}"${k===(S.docR||0)?' selected':''}>${r.partielle?'partielle':'réception'} du ${dmy(r.date)}</option>`).join('')}</select></label>`:S.doc==='pvl'?`<label class="f">PV<select id="docL">${(a.levees||[]).map((l,k)=>`<option value="${k}"${k===(S.docL||0)?' selected':''}>du ${dmy(l.date)}</option>`).join('')}</select></label>`:['regos','pvr','pen'].includes(S.doc)?'':S.doc==='cert'?`<label class="f">Certificat<select id="docC">${certs.map(c=>`<option value="${c.n}|${c.id}"${c.n===S.docN&&c.id===S.docI?' selected':''}>${esc(c.lab)}</option>`).join('')}</select></label>`:S.doc==='dgd'?'':`<label class="f">${S.doc==='rev'||S.doc==='act'?'Jusqu\'au décompte':'Décompte'}<select id="docN">${a.decomptes.map((d,i)=>`<option value="${i}"${S.docN===i?' selected':''}>n° ${esc(d.num)}</option>`).join('')}</select></label>`}
+ ${S.doc==='os'?`<label class="f">OS<select id="docOS">${osTries(osDe(a)).map(o=>`<option value="${o.id}"${o.id===S.docOS?' selected':''}>n° ${esc(o.num)} du ${dmy(o.date)}</option>`).join('')}</select></label>`:S.doc==='pvr'&&recs(a).length>1?`<label class="f">PV<select id="docR">${recs(a).map((r,k)=>`<option value="${k}"${k===(S.docR||0)?' selected':''}>${r.partielle?'partielle':'réception'} du ${dmy(r.date)}</option>`).join('')}</select></label>`:S.doc==='pvl'?`<label class="f">PV<select id="docL">${(a.levees||[]).map((l,k)=>`<option value="${k}"${k===(S.docL||0)?' selected':''}>du ${dmy(l.date)}</option>`).join('')}</select></label>`:['regos','pvr','pen'].includes(S.doc)?'':S.doc==='cert'?`<label class="f">Certificat<select id="docC">${certs.map(c=>`<option value="${c.n}|${c.id}"${c.n===S.docN&&c.id===S.docI?' selected':''}>${esc(c.lab)}</option>`).join('')}</select></label>`:S.doc==='dgd'?'':`<label class="f">${S.doc==='rev'||S.doc==='act'?'Jusqu\'au décompte':'Décompte'}<select id="docN">${a.decomptes.map((d,i)=>`<option value="${i}"${S.docN===i?' selected':''}>n° ${esc(d.num)}</option>`).join('')}</select></label>${S.doc==='rev'&&a.intervenants.length>1?`<label class="f">Intervenant<select id="docRI"><option value="">Tous (montant global)</option>${a.intervenants.map(i=>`<option value="${i.id}"${S.docRI===i.id?' selected':''}>${esc(i.nom||'?')}</option>`).join('')}</select></label>`:''}`}
  <button class="btn pri" data-a="print">Imprimer / PDF</button>${S.doc==='os'?'<button class="btn" data-a="osXlsx">Exporter Excel</button>':S.doc==='cert'?'<button class="btn" data-a="xlsx">Exporter Excel</button>':'<button class="btn" data-a="word">Exporter Word</button>'}<button class="btn" data-a="pack">Imprimer toute la situation</button></div>
  ${carteVisa()}
  <div class="paperwrap"><div class="sheet" id="sheet">${docHTML(S.doc,S.docN,S.docI)}</div></div>`}
@@ -2100,7 +2117,7 @@ $('#app').addEventListener('change',async e=>{const el=e.target;
   /* date en cours de frappe : on attend que le champ soit quitté, sinon le rafraîchissement renvoie le curseur sur le jour */
   if((el.type==='date'||el.type==='month')&&document.activeElement===el){if(!el._att){el._att=1;el.addEventListener('blur',()=>{el._att=0;setTimeout(go,0)},{once:true});el.addEventListener('keydown',function k(ev){if(ev.key==='Enter'){el.removeEventListener('keydown',k);el.blur()}})}}
   else setTimeout(go,0)}
- if(el.id==='docK'){S.doc=el.value;render()}if(el.id==='docN'){S.docN=+el.value;render()}if(el.id==='docC'){const[n,id]=el.value.split('|');S.docN=+n;S.docI=id;render()}});
+ if(el.id==='docRI'){S.docRI=el.value||null;render()}if(el.id==='docK'){S.doc=el.value;render()}if(el.id==='docN'){S.docN=+el.value;render()}if(el.id==='docC'){const[n,id]=el.value.split('|');S.docN=+n;S.docI=id;render()}});
 /* années limitées à 4 chiffres dans les champs date (le curseur passe tout seul au champ suivant) */
 {const borne=()=>document.querySelectorAll('input[type=date]:not([max]),input[type=month]:not([max])').forEach(x=>{const m=x.type==='month';x.max=m?'2099-12':'2099-12-31';if(!x.min)x.min=m?'1990-01':'1990-01-01'});new MutationObserver(borne).observe(document.body,{childList:true,subtree:true});borne()}
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b){S.tab=b.dataset.tab;render();scrollTo(0,0)}});
@@ -2125,12 +2142,13 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  if(act==='delT'){a.prix.termes.splice(i,1);render()}
  if(act==='addI'){a.intervenants.push({id:uid(),nom:'',type:'st',autoliq:true});render()}
  if(act==='delI'){a.intervenants.splice(i,1);render()}
+ if(act==='normCoef'){const w=poidsT(a.prix);a.prix.termes.forEach((k,i)=>k.coef=w[i]);render();return}
  if(act==='addD'){const l=a.decomptes[a.decomptes.length-1];a.decomptes.push({id:uid(),num:String(a.decomptes.length+1),mois:l?addMonths(l.mois,1):today().slice(0,7),date:today(),solde:false,idx:{},montants:{},penalites:''});render();scrollTo(0,document.body.scrollHeight)}
  if(act==='delD'){if(b.dataset.ok){a.decomptes.splice(i,1);render()}else{b.dataset.ok=1;b.textContent='Confirmer'}}
  if(act==='voir'){S.tab='docs';S.doc='cert';S.docN=i;S.docI=null;render();scrollTo(0,0)}
  if(act==='print'){printHTML(`<div class="sheet">${docHTML(S.doc,S.docN,S.docI)}</div>`)}
  if(act==='pack'){const n=S.docN||0,R=calc(a),o=R.rows[n];if(!o)return;const pages=a.intervenants.filter(it=>o.lignes[it.id].cert).map(it=>docHTML('cert',n,it.id));
-  if(a.intervenants.length>1)pages.push(docHTML('ecl',n));if(a.prix.type==='revision')pages.push(docHTML('rev',n));if(a.prix.type==='actualisation')pages.push(docHTML('act',n));if(o.d.solde)pages.push(docHTML('dgd',n));
+  if(a.intervenants.length>1)pages.push(docHTML('ecl',n));if(a.prix.type==='revision'){const its=a.intervenants.filter(it=>o.lignes[it.id].cert);if(its.length>1)its.forEach(it=>pages.push(docHTML('rev',n,it.id)));else pages.push(docHTML('rev',n))}if(a.prix.type==='actualisation')pages.push(docHTML('act',n));if(o.d.solde)pages.push(docHTML('dgd',n));
   printHTML(pages.map(h=>`<div class="sheet">${h}</div>`).join(''))}
  if(act==='xlsx'){try{await exporterCertExcel(a,S.docN,S.docI)}catch(x){modal('Export impossible',`<p>${esc(x.message||x)}</p>`)}}
  if(act==='word'){const css=[...document.styleSheets[document.styleSheets.length-1].cssRules].map(r=>r.cssText).filter(t=>t.startsWith('.sheet')).join('\n');
