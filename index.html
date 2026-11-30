@@ -2063,41 +2063,56 @@ function docAct(a,R,n){const P=a.prix;if(P.type!=='actualisation')return '<p>Ce 
 function enteteCentre(a){const tit=a.intervenants.find(i=>i.type==='titulaire')||{};return `<img class="logo" src="${LOGO}" alt="ELLIPSE Géomètres-Experts"><div style="text-align:center;font-weight:bold;font-size:10.5pt;line-height:1.45;margin:6mm 0 5mm">${esc(a.moa)}<br>${esc(a.dept||'')}<br>********<br><span style="white-space:pre-line">${esc(a.chantier||'')}</span>${a.lot&&!/unique/i.test(a.lot)?'<br>'+esc(a.lot):''}</div>
  <p style="margin:0 0 5mm">Ref : ${esc(refMarche(a))}</p>`}
 const roleNom=(a,it)=>it.type==='titulaire'?(a.intervenants.some(x=>x.type==='cot')?'Mandataire':'Titulaire'):it.type==='cot'?'Co-traitant':'Sous-traitant';
-function docDgd(a,R){const ints=a.intervenants,st=ints.some(i=>i.type!=='titulaire');const tx=num(a.tva)/100,T=nb(num(a.tva),1);let gHT=0,gTVA=0,gTTC=0,gPen=0;const rev=(a.prix||{}).type&&a.prix.type!=='ferme';
+let DGD_EDIT=false;
+/* lignes calculées du décompte général, puis corrections manuelles (a.dgd) */
+function dgdLignes(a,R){const ints=a.intervenants,tx=num(a.tva)/100,rev=(a.prix||{}).type&&a.prix.type!=='ferme';const D=a.dgd=a.dgd||{ov:{},aj:{}};D.ov=D.ov||{};D.aj=D.aj||{};
+ return ints.map(it=>{const auto=it.type!=='titulaire'&&it.type!=='cot'&&!!it.autoliq;const L=[];
+  if(it.type==='titulaire'&&num(a.avance)){const ah=num(a.avance),at=r2(ah*tx);L.push({k:'av',lab:'- avance forfaitaire',date:a.avanceDate||'',h:ah,tv:at,al:0,tt:r2(ah+at)})}
+  R.rows.forEach(o=>{const l=o.lignes[it.id];if(!(l.base||l.rev||l.remb||l.autoliq))return;
+   L.push({k:'d:'+o.d.id,lab:`- décompte n°${o.d.num}${o.d.solde&&!/solde/i.test(o.d.num)?' et solde':''} :`,date:o.d.date||'',h:l.base,tv:l.tvaBase,al:l.autoliq,tt:r2(l.base+l.tvaBase+l.autoliq),auto});
+   if(l.remb){const rt=-l.remb,rh=r2(rt/(1+tx));L.push({k:'r:'+o.d.id,lab:'résorption de l’avance forfaitaire',date:null,h:rh,tv:r2(rt-rh),al:0,tt:rt})}
+   if(rev&&(!auto||l.rev))L.push({k:'v:'+o.d.id,lab:`révision des prix décompte n°${o.d.num}`,date:null,h:l.rev,tv:l.tvaRev,al:0,tt:r2(l.rev+l.tvaRev),auto:auto&&l.rev})});
+  (D.aj[it.id]||[]).forEach(x=>L.push({k:'+:'+x.id,lab:x.lab||'',date:x.date||'',h:num(x.h),tv:num(x.tv),al:num(x.al),tt:num(x.tt),ajout:true}));
+  const out=L.map(x=>{const o=D.ov[it.id+'|'+x.k];if(!o)return x;if(o.suppr)return {...x,suppr:true};const y={...x,mod:{}};['lab','date','h','tv','al','tt'].forEach(f=>{if(o[f]!=null&&o[f]!==''){y[f]=f==='lab'||f==='date'?o[f]:num(o[f]);y.mod[f]=1}});return y});
+  return {it,auto,L:out}})}
+function docDgd(a,R){const ints=a.intervenants,st=ints.some(i=>i.type!=='titulaire');const T=nb(num(a.tva),1);let gHT=0,gTVA=0,gTTC=0;const D=a.dgd||{};const E=DGD_EDIT;
  const B='border:1px solid #000;',V='background:#ccffcc;',e2=x=>nb(x||0)+' €',L0='border:0;border-left:1px solid #000;',Lr='border:0;border-left:1px solid #000;border-right:1px solid #000;';
- const ligne=(lab,date,h,tv,al,tt,autoTxt)=>`<tr><td style="${L0}padding-left:${date==null?13:5}mm">${lab}</td><td style="border:0">${date?dl(date):''}</td><td class="r" style="${L0}">${e2(h)}</td>${autoTxt?`<td colspan="${st?2:1}" class="c" style="${L0}">Autoliquidation</td>`:`<td class="r" style="${L0}">${e2(tv)}</td>${st?`<td class="r" style="${L0}">${e2(al)}</td>`:''}`}<td class="r" style="${Lr}">${e2(tt)}</td></tr>`;
- const bloc=it=>{const auto=it.type!=='titulaire'&&it.type!=='cot'&&it.autoliq;let h=0,tv=0,al=0,tt=0;const out=[];const add=(x,y,z,w)=>{h+=x;tv+=y;al+=z;tt+=w};
-  if(it.type==='titulaire'&&num(a.avance)){const ah=num(a.avance),at=r2(ah*tx);out.push(ligne('- avance forfaitaire',a.avanceDate||'',ah,at,0,r2(ah+at)));add(ah,at,0,ah+at)}
-  R.rows.forEach(o=>{const l=o.lignes[it.id];gPen+=l.pen;if(!(l.base||l.rev||l.remb||l.autoliq))return;
-   const lab=`- décompte n°${esc(o.d.num)}${o.d.solde&&!/solde/i.test(o.d.num)?' et solde':''} :`;
-   const bt=r2(l.base+l.tvaBase+l.autoliq);out.push(ligne(lab,o.d.date||'',l.base,l.tvaBase,l.autoliq,bt,auto));add(l.base,l.tvaBase,l.autoliq,bt);
-   if(l.remb){const rt=-l.remb,rh=r2(rt/(1+tx)),rv=r2(rt-rh);out.push(ligne('résorption de l’avance forfaitaire',null,rh,rv,0,rt));add(rh,rv,0,rt)}
-   if(rev&&(!auto||l.rev)){const rt=r2(l.rev+l.tvaRev);out.push(ligne(`révision des prix décompte n°${esc(o.d.num)}`,null,l.rev,l.tvaRev,0,rt,auto&&l.rev));add(l.rev,l.tvaRev,0,rt)}});
-  if(!out.length&&it.type!=='titulaire')return '';
+ const inp=(it,x,f,v,w)=>`<input class="dgdIn" data-dk="${it.id}|${esc(x.k)}" data-f="${f}" value="${esc(f==='lab'?v:f==='date'?(v||''):nbs(v))}"${f==='date'?' type="date"':''} style="width:${w||'100%'};font:inherit;padding:1px 3px;border:1px solid #bbb;border-radius:3px;${f!=='lab'&&f!=='date'?'text-align:right;':''}${x.mod&&x.mod[f]||x.ajout?'background:#fff3b0;':''}">`;
+ const cell=(it,x,f,v,st2)=>`<td class="r" style="${st2}">${E&&!x.suppr?inp(it,x,f,v):e2(v)}</td>`;
+ const blocs=dgdLignes(a,R).map(({it,auto,L})=>{let h=0,tv=0,al=0,tt=0;const vis=L.filter(x=>!x.suppr);
+  if(!vis.length&&it.type!=='titulaire'&&!E)return '';
+  const rows=L.map(x=>{if(x.suppr)return E?`<tr><td colspan="${st?6:5}" style="${Lr}color:#999"><s>${esc(x.lab)}</s> <button class="btn sm" data-a="dgdRet" data-k="${it.id}|${esc(x.k)}">Rétablir</button></td></tr>`:'';
+   h+=x.h;tv+=x.tv;al+=x.al;tt+=x.tt;
+   const lab=E?`<div style="display:flex;gap:3px;align-items:center">${inp(it,x,'lab',x.lab)}<button class="btn sm del" style="min-height:20px;padding:0 6px" data-a="dgdSup" data-k="${it.id}|${esc(x.k)}" title="${x.ajout?'Supprimer la ligne':'Retirer du décompte général'}">×</button></div>`:esc(x.lab);
+   const dt=E&&x.date!==null?inp(it,x,'date',x.date):x.date?dl(x.date):'';
+   return `<tr><td style="${L0}padding-left:${x.date===null?13:5}mm">${lab}</td><td style="border:0">${dt}</td>${cell(it,x,'h',x.h,L0)}${x.auto?`<td colspan="${st?2:1}" class="c" style="${L0}">Autoliquidation</td>`:`${cell(it,x,'tv',x.tv,L0)}${st?cell(it,x,'al',x.al,L0):''}`}${cell(it,x,'tt',x.tt,Lr)}</tr>`}).join('');
   h=r2(h);tv=r2(tv);al=r2(al);tt=r2(tt);gHT+=h;gTVA+=tv+al;gTTC+=tt;
   const titre=it.type==='titulaire'?(ints.some(x=>x.type==='cot')?'mandataire du marché '+esc(it.nom):'titulaire du marché'):it.type==='cot'?'co-traitant '+esc(it.nom):'sous-traitant : '+esc(it.nom);
-  return `<tr><td colspan="2" style="${L0}border-top:1px solid #000;padding-top:2mm"><b>Montant payé au ${titre}</b></td><td style="${L0}border-top:1px solid #000"></td><td style="${L0}border-top:1px solid #000"></td>${st?`<td style="${L0}border-top:1px solid #000"></td>`:''}<td style="${Lr}border-top:1px solid #000"></td></tr>${out.join('')}
-  <tr><td colspan="2" style="${B}text-align:right;font-weight:bold;padding-top:2mm">Montant total</td><td class="r b" style="${B}">${e2(h)}</td>${auto?`<td colspan="${st?2:1}" style="${B}"></td>`:`<td class="r b" style="${B}">${e2(tv)}</td>${st?`<td class="r b" style="${B}">${e2(al)}</td>`:''}`}<td class="r b" style="${B}">${e2(tt)}</td></tr>`};
- const body=ints.map(bloc).join('');gHT=r2(gHT);gTVA=r2(gTVA);gTTC=r2(gTTC);gPen=r2(gPen);const gen=r2(gTTC-gPen);const nc=st?6:5;
- const dateD=(R.rows[R.rows.length-1]||{}).d?.date||today();const hd=`<tr><td colspan="2" style="border:0"></td><th style="${B}${V}">Hors Taxes</th><th style="${B}${V}">TVA ${T} %</th>${st?`<th style="${B}${V}">Autoliquidation de la T.V.A des sous-traitant :</th>`:''}<th style="${B}${V}">${st?'T.T.C. ou net à payer':'T.T.C'}</th></tr>`;
- return `<style>.dgd td,.dgd th{font-size:${st?8.6:9.5}pt;padding:.8mm 1.5mm}.dgd .b{font-weight:bold}</style>${enteteCentre(a)}<h1 style="text-decoration:none;font-size:13pt;margin:0 0 3mm">DÉCOMPTE GÉNÉRAL</h1>
- <table class="dgd" style="border-collapse:collapse;width:100%"><colgroup><col style="width:${st?26:33}%"><col style="width:${st?16:20}%"><col style="width:${st?14.5:16}%"><col style="width:${st?13.5:15}%">${st?'<col style="width:14%">':''}<col style="width:${st?16:16}%"></colgroup>${hd}${body}
- ${gPen?`<tr><td colspan="2" style="${B}text-align:right">Pénalités de retard</td><td class="r" style="${B}">-${e2(gPen)}</td><td style="${B}"></td>${st?`<td style="${B}"></td>`:''}<td class="r" style="${B}">-${e2(gPen)}</td></tr>`:''}
+  return `<tr><td colspan="2" style="${L0}border-top:1px solid #000;padding-top:2mm"><b>Montant payé au ${titre}</b>${E?` <button class="btn sm" data-a="dgdAj" data-k="${it.id}">+ Ligne</button>`:''}</td><td style="${L0}border-top:1px solid #000"></td><td style="${L0}border-top:1px solid #000"></td>${st?`<td style="${L0}border-top:1px solid #000"></td>`:''}<td style="${Lr}border-top:1px solid #000"></td></tr>${rows}
+  <tr><td colspan="2" style="${B}text-align:right;font-weight:bold;padding-top:2mm">Montant total</td><td class="r b" style="${B}">${e2(h)}</td>${auto?`<td colspan="${st?2:1}" style="${B}"></td>`:`<td class="r b" style="${B}">${e2(tv)}</td>${st?`<td class="r b" style="${B}">${e2(al)}</td>`:''}`}<td class="r b" style="${B}">${e2(tt)}</td></tr>`}).join('');
+ const penCalc=r2(R.rows.reduce((s,o)=>s+ints.reduce((x,it)=>x+num(o.lignes[it.id].pen),0),0));const gPen=D.pen!=null&&D.pen!==''?num(D.pen):penCalc;
+ gHT=r2(gHT);gTVA=r2(gTVA);gTTC=r2(gTTC);const gen=r2(gTTC-gPen);const nc=st?6:5;
+ const dateD=D.date||(R.rows[R.rows.length-1]||{}).d?.date||today();const hd=`<tr><td colspan="2" style="border:0"></td><th style="${B}${V}">Hors Taxes</th><th style="${B}${V}">TVA ${T} %</th>${st?`<th style="${B}${V}">Autoliquidation de la T.V.A des sous-traitant :</th>`:''}<th style="${B}${V}">${st?'T.T.C. ou net à payer':'T.T.C'}</th></tr>`;
+ const penInp=E?`<input class="dgdIn" data-dk="pen" data-f="pen" value="${esc(nbs(gPen))}" style="width:90px;text-align:right;font:inherit${D.pen!=null&&D.pen!==''?';background:#fff3b0':''}">`:'';
+ return `<style>.dgd td,.dgd th{font-size:${st?8.6:9.5}pt;padding:.8mm 1.5mm}.dgd .b{font-weight:bold}</style>${E?`<div class="noprint" style="background:#fff8db;border:1px solid #e8c95a;border-radius:6px;padding:6px 10px;margin-bottom:8px;font-size:12px">Mode modification : les cases surlignées sont corrigées à la main (elles ne suivent plus les décomptes). « × » retire une ligne, « + Ligne » en ajoute une. <button class="btn sm" data-a="dgdRaz">Tout réinitialiser</button></div>`:''}${enteteCentre(a)}<h1 style="text-decoration:none;font-size:13pt;margin:0 0 3mm">DÉCOMPTE GÉNÉRAL</h1>
+ <table class="dgd" style="border-collapse:collapse;width:100%"><colgroup><col style="width:${st?26:33}%"><col style="width:${st?16:20}%"><col style="width:${st?14.5:16}%"><col style="width:${st?13.5:15}%">${st?'<col style="width:14%">':''}<col style="width:${st?16:16}%"></colgroup>${hd}${blocs}
+ ${gPen||E?`<tr><td colspan="2" style="${B}text-align:right">Pénalités de retard</td><td class="r" style="${B}">${E?penInp:'-'+e2(gPen)}</td><td style="${B}"></td>${st?`<td style="${B}"></td>`:''}<td class="r" style="${B}">-${e2(gPen)}</td></tr>`:''}
  <tr><td colspan="${nc}" style="border:0;height:2mm"></td></tr>${st?hd:''}
  <tr><td colspan="2" style="${B}${V}text-align:right;font-weight:bold">MONTANT GENERAL</td><td class="r b" style="${B}${V}">${e2(r2(gHT-gPen))}</td><td class="r b" style="${B}${V}"${st?' colspan="2"':''}>${e2(gTVA)}</td><td class="r b" style="${B}${V}">${e2(gen)}</td></tr></table>
- <table style="width:100%;margin-top:4mm;border:0"><tr><td style="width:55%;border:0;vertical-align:top">Accepté par l'entreprise</td><td style="border:0;vertical-align:top">Dressé par le Maître d'œuvre<br>à ${esc(a.moeLieu)}, le ${dl(dateD)}<br><br>${esc(signNom(a))}<div>${tampon()||'<br><br>'}</div></td></tr></table>
- <p style="margin:4mm 0 0">Le présent décompte est arrêté à la somme de :<br>${esc(enLettres(gen))}</p>
- <table style="width:100%;margin-top:4mm;border:0"><tr><td style="width:55%;border:0"></td><td style="border:0">A ${esc(a.lieuMoa||communeDe(a))}, le<br>${esc(a.signMoa||'Le Maire')}</td></tr></table>`}
-
+ <p style="margin:4mm 0 0">Le présent décompte est arrêté à la somme de : <b>${esc(enLettres(gen))}</b></p>
+ <table style="width:100%;margin-top:5mm;border:0;table-layout:fixed"><tr>
+  <td style="width:30%;border:0;vertical-align:top;padding-right:3mm">Accepté par l'entreprise<br>le<div style="height:42mm"></div></td>
+  <td style="width:36%;border:0;vertical-align:top;padding-right:3mm">Dressé par le Maître d'œuvre<br>à ${esc(a.moeLieu)}, le ${E?`<input class="dgdIn" data-dk="date" data-f="date" type="date" value="${esc(dateD)}" style="font:inherit">`:dl(dateD)}<br>${esc(signNom(a))}<div style="min-height:42mm">${tampon()||''}</div></td>
+  <td style="width:34%;border:0;vertical-align:top">A ${esc(a.lieuMoa||communeDe(a))}, le<br>${esc(a.signMoa||'Le Maire')}<div style="height:42mm"></div></td></tr></table>`}
 function docHTML(k,n,id){const a=A(),R=calc(a);if(k==='os'){const o=osDe(a).find(x=>x.id===S.docOS)||osTries(a.os).pop();return o?docOS(a,o):'<p>Aucun ordre de service : crée-les dans l’onglet « OS & réception ».</p>'}if(k==='regos')return docRegOS(a);if(k==='pvr')return docPVR(a,Math.min(S.docR||0,recs(a).length-1));if(k==='pvl')return (a.levees||[]).length?docPVL(a,Math.min(S.docL||0,a.levees.length-1)):'<p>Aucun PV de levée des réserves.</p>';if(k==='pen')return docPen(a);return ({cert:()=>{const o=R.rows[n];id=id||(o&&a.intervenants.find(i=>o.lignes[i.id].cert)||{}).id;return id?docCertI(a,R,n,id):'<p>Aucun certificat sur ce décompte (montants nuls).</p>'},recap:()=>docCert(a,R,n),obs:()=>docObs(a,R,n),ecl:()=>docEcl(a,R,n),rev:()=>docRev(a,R,n,id||(S.doc==='rev'&&S.docRI)||null),act:()=>docAct(a,R,n),dgd:()=>docDgd(a,R)})[k]()}
 function vDocs(){const a=A();S.doc=S.doc||'cert';if(S.docN==null||S.docN>=a.decomptes.length)S.docN=Math.max(0,a.decomptes.length-1);
  const R=calc(a);const certs=[];R.rows.forEach((o,n)=>a.intervenants.forEach(it=>{if(o.lignes[it.id].cert)certs.push({n,id:it.id,lab:`n° ${o.lignes[it.id].cert} — ${it.nom||'?'} (situation ${o.d.num})`})}));
  if(S.doc==='cert'&&!certs.some(c=>c.n===S.docN&&c.id===S.docI)){const c=certs.filter(c=>c.n===S.docN)[0]||certs[certs.length-1];if(c){S.docN=c.n;S.docI=c.id}}
  return `<div class="docbar"><label class="f">Document<select id="docK">${DOCS.map(([k,t])=>`<option value="${k}"${S.doc===k?' selected':''}>${t}</option>`).join('')}</select></label>
  ${S.doc==='os'?`<label class="f">OS<select id="docOS">${osTries(osDe(a)).map(o=>`<option value="${o.id}"${o.id===S.docOS?' selected':''}>n° ${esc(o.num)} du ${dmy(o.date)}</option>`).join('')}</select></label>`:S.doc==='pvr'&&recs(a).length>1?`<label class="f">PV<select id="docR">${recs(a).map((r,k)=>`<option value="${k}"${k===(S.docR||0)?' selected':''}>${r.partielle?'partielle':'réception'} du ${dmy(r.date)}</option>`).join('')}</select></label>`:S.doc==='pvl'?`<label class="f">PV<select id="docL">${(a.levees||[]).map((l,k)=>`<option value="${k}"${k===(S.docL||0)?' selected':''}>du ${dmy(l.date)}</option>`).join('')}</select></label>`:['regos','pvr','pen'].includes(S.doc)?'':S.doc==='cert'?`<label class="f">Certificat<select id="docC">${certs.map(c=>`<option value="${c.n}|${c.id}"${c.n===S.docN&&c.id===S.docI?' selected':''}>${esc(c.lab)}</option>`).join('')}</select></label>`:S.doc==='dgd'?'':`<label class="f">${S.doc==='rev'||S.doc==='act'?'Jusqu\'au décompte':'Décompte'}<select id="docN">${a.decomptes.map((d,i)=>`<option value="${i}"${S.docN===i?' selected':''}>n° ${esc(d.num)}</option>`).join('')}</select></label>${S.doc==='rev'&&a.intervenants.length>1?`<label class="f">Intervenant<select id="docRI"><option value="">Tous (montant global)</option>${a.intervenants.map(i=>`<option value="${i.id}"${S.docRI===i.id?' selected':''}>${esc(i.nom||'?')}</option>`).join('')}</select></label>`:''}`}
- <button class="btn pri" data-a="print">Imprimer / PDF</button>${S.doc==='os'?'<button class="btn" data-a="osXlsx">Exporter Excel</button>':S.doc==='cert'?'<button class="btn" data-a="xlsx">Exporter Excel</button>':'<button class="btn" data-a="word">Exporter Word</button>'}<button class="btn" data-a="pack">Imprimer toute la situation</button></div>
+ ${S.doc==='dgd'?`<button class="btn${S.dgdEdit?' pri':''}" data-a="dgdEdit">${S.dgdEdit?'Terminer les modifications':'Modifier le décompte général'}</button>`:''}<button class="btn pri" data-a="print">Imprimer / PDF</button>${S.doc==='os'?'<button class="btn" data-a="osXlsx">Exporter Excel</button>':S.doc==='cert'?'<button class="btn" data-a="xlsx">Exporter Excel</button>':'<button class="btn" data-a="word">Exporter Word</button>'}<button class="btn" data-a="pack">Imprimer toute la situation</button></div>
  ${carteVisa()}
- <div class="paperwrap"><div class="sheet" id="sheet">${docHTML(S.doc,S.docN,S.docI)}</div></div>`}
+ <div class="paperwrap"><div class="sheet" id="sheet">${(()=>{DGD_EDIT=S.doc==='dgd'&&!!S.dgdEdit;try{return docHTML(S.doc,S.docN,S.docI)}finally{DGD_EDIT=false}})()}</div></div>`}
 
 function render(){const a=A();autofill(a);if(a&&a.avn&&a.avn.length)a.avenants=r2(a.avn.reduce((s,v)=>s+avHT(v),0));if(a&&a.tranches&&a.tranches.length)syncTranches(a);renderHeader();renderTabs();clearTimeout(AUTO.t);AUTO.t=setTimeout(autoIndex,400);
  const ae=document.activeElement,ap=ae&&ae.dataset&&ae.dataset.p,ar=ae&&ae.type==='radio'?ae.value:null;
@@ -2133,6 +2148,17 @@ $('#app').addEventListener('change',async e=>{const el=e.target;
   if((el.type==='date'||el.type==='month')&&document.activeElement===el){if(!el._att){el._att=1;el.addEventListener('blur',()=>{el._att=0;setTimeout(go,0)},{once:true});el.addEventListener('keydown',function k(ev){if(ev.key==='Enter'){el.removeEventListener('keydown',k);el.blur()}})}}
   else setTimeout(go,0)}
  if(el.id==='docRI'){S.docRI=el.value||null;render()}if(el.id==='docK'){S.doc=el.value;render()}if(el.id==='docN'){S.docN=+el.value;render()}if(el.id==='docC'){const[n,id]=el.value.split('|');S.docN=+n;S.docI=id;render()}});
+document.addEventListener('change',e=>{const el=e.target;if(!el.classList||!el.classList.contains('dgdIn'))return;const a=A();a.dgd=a.dgd||{ov:{},aj:{}};const D=a.dgd;const f=el.dataset.f,k=el.dataset.dk,tx=num(a.tva)/100;
+ if(k==='pen'){D.pen=el.value.trim()===''?null:parseN(el.value);render();return}if(k==='date'){D.date=el.value;save();if(document.activeElement===el)el.addEventListener('blur',()=>setTimeout(render,0),{once:true});else render();return}
+ const [iid,lk]=k.split('|');const v=f==='lab'||f==='date'?el.value:parseN(el.value);
+ const R=calc(a);const blk=dgdLignes(a,R).find(x=>x.it.id===iid);const x=blk&&blk.L.find(y=>y.k===lk);if(!x)return;
+ const cur={h:x.h,tv:x.tv,al:x.al,tt:x.tt};let ch={};
+ if(f==='h'){ch.h=v;if(!x.auto){ch.tv=r2(v*tx)}const tv=ch.tv!=null?ch.tv:cur.tv;ch.tt=r2(v+(x.auto?0:tv)+cur.al)}
+ else if(f==='tv'||f==='al'){ch[f]=v;const n2={...cur,...ch};ch.tt=r2(n2.h+(x.auto?0:n2.tv)+n2.al)}
+ else ch[f]=v;
+ if(lk.startsWith('+:')){const L=D.aj[iid]||[];const y=L.find(z=>z.id===lk.slice(2));if(y)Object.assign(y,ch)}
+ else D.ov[k]={...(D.ov[k]||{}),...ch};
+ save();const go=()=>{const sy=scrollY;render();scrollTo(0,sy)};if(el.type==='date'&&document.activeElement===el)el.addEventListener('blur',()=>setTimeout(go,0),{once:true});else go()});
 /* années limitées à 4 chiffres dans les champs date (le curseur passe tout seul au champ suivant) */
 {const borne=()=>document.querySelectorAll('input[type=date]:not([max]),input[type=month]:not([max])').forEach(x=>{const m=x.type==='month';x.max=m?'2099-12':'2099-12-31';if(!x.min)x.min=m?'1990-01':'1990-01-01'});new MutationObserver(borne).observe(document.body,{childList:true,subtree:true});borne()}
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b){S.tab=b.dataset.tab;render();scrollTo(0,0)}});
@@ -2159,6 +2185,11 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  if(act==='delI'){a.intervenants.splice(i,1);render()}
  if(act==='repCert'){const d=a.decomptes[i];a.intervenants.forEach(it=>{const fb=d.fige&&d.fige.prim[it.id];if(fb)d.montants[it.id]=num(fb.base)});render();return}
  if(act==='moisFact'){const d=a.decomptes[i];const ma=moisAttendu(a,d);if(ma)d.mois=ma.m;render();return}
+ if(act==='dgdEdit'){S.dgdEdit=!S.dgdEdit;render();return}
+ if(act==='dgdRaz'){if(confirm('Retirer toutes les corrections manuelles du décompte général ?')){a.dgd={ov:{},aj:{}};render()}return}
+ if(act==='dgdAj'){a.dgd=a.dgd||{ov:{},aj:{}};const L=(a.dgd.aj[b.dataset.k]=a.dgd.aj[b.dataset.k]||[]);L.push({id:uid(),lab:'',date:'',h:0,tv:0,al:0,tt:0});render();return}
+ if(act==='dgdSup'){const [iid,k]=b.dataset.k.split('|');if(k.startsWith('+:')){a.dgd.aj[iid]=(a.dgd.aj[iid]||[]).filter(x=>x.id!==k.slice(2));delete a.dgd.ov[b.dataset.k]}else{a.dgd.ov[b.dataset.k]={...(a.dgd.ov[b.dataset.k]||{}),suppr:true}}render();return}
+ if(act==='dgdRet'){const o=a.dgd.ov[b.dataset.k];if(o)delete o.suppr;render();return}
  if(act==='normCoef'){const w=poidsT(a.prix);a.prix.termes.forEach((k,i)=>k.coef=w[i]);render();return}
  if(act==='addD'){const l=a.decomptes[a.decomptes.length-1];a.decomptes.push({id:uid(),num:String(a.decomptes.length+1),mois:l?addMonths(l.mois,1):today().slice(0,7),date:today(),solde:false,idx:{},montants:{},penalites:''});render();scrollTo(0,document.body.scrollHeight)}
  if(act==='delD'){if(b.dataset.ok){a.decomptes.splice(i,1);render()}else{b.dataset.ok=1;b.textContent='Confirmer'}}
@@ -3013,6 +3044,34 @@ function lirePiece(i){const a=A(),it=a.intervenants[i];const inp=document.create
    $('#pcOk').onclick=()=>{closeModal();render()};
   }catch(x){modal('Lecture impossible',`<p>${esc(x.message||x)}</p>`)}};inp.click()}
 
+
+/* ---------- placement des tampons dans les blancs de la page ---------- */
+async function zonesBlanches(f){const pj=await pdfOuvrir(f);const out=[];const sc=0.8;
+ for(let k=1;k<=pj.numPages;k++){const pg=await pj.getPage(k);const vp=pg.getViewport({scale:sc});const w=Math.ceil(vp.width),h=Math.ceil(vp.height);const cv=document.createElement('canvas');cv.width=w;cv.height=h;const cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,w,h);
+  await pg.render({canvasContext:cx,viewport:vp}).promise;const im=cx.getImageData(0,0,w,h).data;const I=new Int32Array((w+1)*(h+1));
+  for(let y=0;y<h;y++){let row=0;for(let x=0;x<w;x++){const q=(y*w+x)*4;row+=(im[q]+im[q+1]+im[q+2]<690)?1:0;I[(y+1)*(w+1)+x+1]=I[y*(w+1)+x+1]+row}}
+  out.push({w,h,I,sx:w/vp.width*sc,pw:vp.width/sc,ph:vp.height/sc})}
+ return out}
+/* cherche un rectangle w×h (points PDF, origine en bas à gauche) sans pixel marqué, le plus près du point (ax, ay) ; évite les rectangles déjà posés */
+function placerBlanc(g,W,H,w,h,ax,ay,pris,opt){const m=5*2.8346;const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ const noir=(x,y)=>{if(!g)return 0;const k=g.sx,X0=Math.max(0,Math.floor(x*k)),X1=Math.min(g.w,Math.ceil((x+w)*k)),Y0=Math.max(0,Math.floor((g.ph-(y+h))*k)),Y1=Math.min(g.h,Math.ceil((g.ph-y)*k));if(X1<=X0||Y1<=Y0)return 0;const I=g.I,L=g.w+1;return I[Y1*L+X1]-I[Y0*L+X1]-I[Y1*L+X0]+I[Y0*L+X0]};
+ const chev=(x,y)=>pris.some(r=>x<r.x+r.w&&x+w>r.x&&y<r.y+r.h&&y+h>r.y);
+ let best=null;const pas=4;
+ for(let y=m*0.6;y<=H-h-m*0.6;y+=pas)for(let x=m*0.6;x<=W-w-m*0.6;x+=pas){if(chev(x,y))continue;const n=noir(x,y);const cx=x+w/2,cy=y+h/2;
+  let c=Math.hypot((cx-ax)*0.6,cy-ay);if(opt.bas)c+=Math.max(0,cy-ay)*0.5;if(opt.haut)c+=Math.max(0,ay-cy)*0.5;const sc=n*1e6+c;
+  if(!best||sc<best.sc)best={x,y,sc,n}}
+ if(!best)best={x:clamp(ax-w/2,0,W-w),y:clamp(ay-h/2,0,H-h),n:0};
+ const sale=!!g&&best.n>0;if(!(sale&&opt.essai))pris.push({x:best.x,y:best.y,w,h});return {x:best.x,y:best.y,sale}}
+/* tampon dateur composé à la manière du tampon ELLIPSE : double ovale bleu, raison sociale, « REÇU LE » et la date */
+function dateurEllipse(pg,o){const {x,y,w,h,date,font,bold,rgb,bleu,mm}=o;const cx=x+w/2,cy=y+h/2;
+ pg.drawEllipse({x:cx,y:cy,xScale:w/2,yScale:h/2,borderColor:bleu,borderWidth:1.6});pg.drawEllipse({x:cx,y:cy,xScale:w/2-2.4*mm,yScale:h/2-2.4*mm,borderColor:bleu,borderWidth:0.7});
+ const t=(s,f,fs,yy,col)=>pg.drawText(s,{x:cx-f.widthOfTextAtSize(s,fs)/2,y:yy,size:fs,font:f,color:col||bleu});
+ t('SELARL ELLIPSE',bold,8.5,y+h-6.6*mm);t('Géomètres-Experts',font,7,y+h-9.6*mm);
+ pg.drawLine({start:{x:cx-w*0.34,y:cy+3.2*mm},end:{x:cx+w*0.34,y:cy+3.2*mm},thickness:0.5,color:bleu});
+ const [yy,mo,jj]=date.split('-');t('REÇU LE',bold,9,cy-0.4*mm,rgb(0,0,0));t(`${jj}/${mo}/${yy}`,bold,15,cy-6.6*mm,rgb(0,0,0));
+ pg.drawLine({start:{x:cx-w*0.34,y:cy-8.4*mm},end:{x:cx+w*0.34,y:cy-8.4*mm},thickness:0.5,color:bleu});
+ t('974 route d’Argent',font,6.3,y+11*mm);t('38510 MORESTEL',font,6.3,y+8.4*mm)}
+
 function viserSituation(n,fichier){const a=A(),d=a.decomptes[n];
  const SG=sigActif();if(!SG||!SG.tampons.length){S.tab='docs';render();scrollTo(0,0);toast("Charge d'abord les images du tampon signé");return}
  const V=S.visaOpt=S.visaOpt||{dateur:true,vu:true,mention:true,toutes:true,pos:'bc',taille:48};
@@ -3054,20 +3113,31 @@ function viserSituation(n,fichier){const a=A(),d=a.decomptes[n];
       if(sc&&(!best||sc>best.sc||(sc===best.sc&&k>best.k))){const tots=lignes.filter(l=>/total|net\s*[àa]\s*payer|t\.?t\.?c/i.test(l.t));best={k,sc,y:tots.length?Math.min(...tots.map(l=>l.y)):null,deja:/vu et v[ée]rifi|bon pour r[èe]glement/i.test(txt)}}}
      if(pageForcee&&pageForcee<=pj.numPages){const i=info[pageForcee]||{};pMen=pageForcee-1;yMen=i.y??null;menDeja=!!i.deja}
      else if(best){pMen=best.k-1;yMen=best.y;menDeja=best.deja}}catch(e){if(pageForcee&&pageForcee<=pages.length)pMen=pageForcee-1}}
-   pages.forEach((pg,k)=>{const st=STS[(k+alea)%STS.length],pa=PAS.length?PAS[(k+alea)%PAS.length]:null;const rot=((k*7+alea)%11)-5;const {width,height}=pg.getSize();const H=W*st.height/st.width;const der=k===pages.length-1;
-    const x=pos==='bd'?width-W-12*mm:pos==='bg'?14*mm:(width-W)/2+18*mm;const y=13*mm;
-    if(V.toutes||der||k===pMen)pg.drawImage(st,{x:x+(rot%3)*mm,y:y+((rot+1)%2)*mm,width:W,height:H,rotate:degrees(rot)});
-    const pageMen=k===pMen&&V.mention&&men.length;
-    if(pa&&!pageMen){const pw=16*mm,ph=pw*pa.height/pa.width;pg.drawImage(pa,{x:pos==='bg'?x+W+4*mm:x-pw-4*mm,y:y+H*0.2,width:pw,height:ph,rotate:degrees(-rot)})}
-    if(k===0&&V.dateur&&dateRecu){const dw=141.9,dh=95.16,dx=width-dw-12*mm,dy=height-dh-9*mm,cx=dx+dw/2;
+   /* zones blanches de chaque page : rendu du PDF, puis recherche d'emplacements sans texte ni trait */
+   let G=null;try{G=await zonesBlanches(f)}catch(e){G=null}
+   const nonVides=[];
+   pages.forEach((pg,k)=>{const st=STS[(k+alea)%STS.length],pa=PAS.length?PAS[(k+alea)%PAS.length]:null;const rot=((k*7+alea)%11)-5;const {width,height}=pg.getSize();const der=k===pages.length-1;
+    const g=G&&G[k]?G[k]:null;const pris=[];const sinR=Math.abs(Math.sin(rot*Math.PI/180));
+    const poser=(w,h,ax,ay,opt={})=>placerBlanc(g,width,height,w,h,ax,ay,pris,opt);
+    // tampon dateur « REÇU LE » (1re page, en haut à droite de préférence)
+    if(k===0&&V.dateur&&dateRecu){const dw=141.9,dh=95.16;const z=poser(dw,dh,width-dw/2-12*mm,height-dh/2-9*mm,{haut:true});if(z.sale)nonVides.push('dateur p.'+(k+1));const dx=z.x,dy=z.y,cx=dx+dw/2;
      if(hd){pg.drawImage(hd,{x:dx,y:dy,width:dw,height:dh})}
-     else{const cy=dy+dh/2;pg.drawEllipse({x:cx,y:cy,xScale:dw/2,yScale:dh/2,borderColor:bleu,borderWidth:1.4});pg.drawEllipse({x:cx,y:cy,xScale:dw/2-2.2*mm,yScale:dh/2-2.2*mm,borderColor:bleu,borderWidth:0.6})}
-     const [yy,mo,jj]=dateRecu.split('-');const c2=(s,fs,y2)=>pg.drawText(s,{x:cx-font.widthOfTextAtSize(s,fs)/2,y:y2,size:fs,font,color:rgb(0,0,0)});
-     c2('REÇU LE',15,dy+dh-40);c2(`${jj}/${mo}/${yy}`,19.5,dy+dh-60)}
+     else dateurEllipse(pg,{x:dx,y:dy,w:dw,h:dh,date:dateRecu,font,bold,rgb,bleu,mm})}
+    const pageMen=k===pMen&&V.mention&&men.length;
+    // tampon + signature
+    let zt=null;if(V.toutes||der||k===pMen){for(const f2 of [1,0.85,0.72,0.6,0.5]){const W2=W*f2,H2=W2*st.height/st.width;const bw=W2+H2*sinR+2*mm,bh=H2+W2*sinR+2*mm;
+      const ax=pos==='bd'?width-12*mm-bw/2:pos==='bg'?14*mm+bw/2:width/2+18*mm,ay=13*mm+bh/2;const z=poser(bw,bh,ax,ay,{bas:true,essai:f2>0.5});
+      if(!z.sale||f2===0.5){zt={...z,W2,H2,bw,bh};if(z.sale)nonVides.push('tampon p.'+(k+1));break}}
+     const ox=rot>0?zt.H2*sinR:0,oy=rot<0?zt.W2*sinR:0;pg.drawImage(st,{x:zt.x+mm+ox,y:zt.y+mm+oy,width:zt.W2,height:zt.H2,rotate:degrees(rot)})}
+    // « Vu »
+    if(pa&&!pageMen){const pw=16*mm,ph=pw*pa.height/pa.width,b=pw+ph*0.1+2*mm,bh2=ph+pw*0.1+2*mm;const ax=zt?(pos==='bg'?zt.x+zt.bw+b/2:zt.x-b/2):width/2,ay=zt?zt.y+zt.bh/2:13*mm+bh2/2;
+     const z=poser(b,bh2,ax,ay,{bas:true});if(z.sale)nonVides.push('« Vu » p.'+(k+1));pg.drawImage(pa,{x:z.x+mm+(rot<0?ph*0.09:0),y:z.y+mm+(rot>0?pw*0.09:0),width:pw,height:ph,rotate:degrees(-rot)})}
+    // mention « Vu et vérifié… »
     if(pageMen&&!menDeja){const fs=9.5,lh=fs*1.35;const bw=Math.max(...men.map(l=>font.widthOfTextAtSize(l,fs)))+8*mm,bh=men.length*lh+5*mm;
-     let bx=pos==='bg'?width-bw-14*mm:14*mm,by=y+(pos==='bc'?H+4*mm:0);
-     if(yMen!=null&&yMen-12*mm-bh>y+H+2*mm){bx=Math.max(14*mm,width*0.42-bw/2);by=yMen-12*mm-bh}
-     men.forEach((l,i)=>pg.drawText(l,{x:bx+4*mm,y:by+bh-3*mm-(i+1)*lh+2.5,size:fs,font,color:rgb(0.05,0.05,0.1)}))}});
+     const ax=yMen!=null?width*0.42:(zt?(pos==='bg'?width-14*mm-bw/2:14*mm+bw/2):width/2),ay=yMen!=null?yMen-12*mm-bh/2:(zt?zt.y+zt.bh+bh/2:40*mm);
+     const z=poser(bw,bh,ax,ay,{});if(z.sale)nonVides.push('mention p.'+(k+1));
+     men.forEach((l,i)=>pg.drawText(l,{x:z.x+4*mm,y:z.y+bh-3*mm-(i+1)*lh+2.5,size:fs,font,color:rgb(0.05,0.05,0.1)}))}});
+   if(nonVides.length)setTimeout(()=>toast('Pas d’espace entièrement blanc pour : '+nonVides.join(', ')+' — placé à l’endroit le moins chargé, vérifie le PDF'),600);
    const out=await doc.save();try{await idb('readwrite',s=>s.put(out,`vise:${a.id}:${d.num}`))}catch(x){}download(fname(`${d.facture||'Situation'}_situation${d.num}_visee`)+'.pdf',out,'application/pdf');closeModal();toast(menDeja?'Situation visée (mention « Vu et vérifié » déjà présente, non réécrite)':'Situation visée téléchargée')
   }catch(x){modal('Visa impossible',`<p>${esc(x.message||x)}</p><p class="hint">Si le PDF est protégé, imprime-le d'abord en PDF (« Microsoft Print to PDF »), puis recommence.</p>`)}};
  ov.querySelector('#vFile').onchange=ev=>{const f=ev.target.files[0];if(f)go(f)};if(fichier)$('#vGo').onclick=()=>go(fichier)}
