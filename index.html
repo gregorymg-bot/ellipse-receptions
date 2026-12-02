@@ -1419,17 +1419,29 @@ function lireBPU(txt) {
   const reP = /^(Le|La|Les|L')\s*([^:]{2,45})\s*:\s*(.+?euros?.*)$/i; const out = []; let deb = 0;
   const parasite = l => /^(N°|N\s*°|D[ée]signation des prix|Prix en chiffres|Prix unitaire|il|ii|\|)$/i.test(l) || /D[ée]signation des prix unitaires|valeur en toutes lettres/i.test(l);
   L.forEach((l, i) => { const m = l.match(reP); if (!m) return; const LX = lettresEnNombreX(m[3]); const pu = LX.v;
-    const seg = L.slice(deb, i); deb = i + 1; const k = seg.findIndex(x => /^ce prix r[ée]mun[eè]re/i.test(x));
+    const seg = L.slice(deb, i); deb = i + 1; const k = seg.findIndex(x => /^ce prix\b/i.test(x));
     const avant = (k >= 0 ? seg.slice(0, k) : seg.slice(0, 2)).filter(x => !parasite(x) && !/^[*•]/.test(x));
-    const codes = seg.filter(x => /^[|\[]?\s*\d{1,3}(?:[a-z](?![a-zA-Zéèà]))?\s*[|\]\[]?\s*[A-ZÉÈÀ"“«]/.test(x) && !/^\d+\s*(ce prix|[*•])/i.test(x));
+    // sous-articles (20a, 20b…) : le titre suivi du prix en chiffres juste avant le prix en lettres ; l'article « parent » (20) n'a pas de prix
+    const reCode = /^[|\[]?\s*(\d{1,3}(?:[a-z](?![a-zA-Zéèà]))?)\s*[|\]\[]?\s*(.*)$/;
+    const titre = x => x && /\s\d+(?:[.,;]\d{1,2})?\s*€?$/.test(x) && !/^[*•.\-]/.test(x) && x.length < 110 && !/ce prix|comprend|[:<>=]/i.test(x) && /^[|\[]?\s*(\d|[A-ZÉÈÀ"“«])/.test(x);
+    let pi = seg.length - 1; while (pi >= 0 && parasite(seg[pi])) pi--; const prev = pi >= 0 ? seg[pi] : '';
+    let sous = null; if (titre(prev) && (k < 0 ? (out.length && out[out.length - 1].sous) : pi > k)) { const avK = k > 0 ? seg.slice(0, k).filter(x => !parasite(x) && !/^[*•]/.test(x)) : []; const par = avK.filter(x => reCode.test(x) && /^\D*\d+\s*[|\]\[]?\s*[A-ZÉÈÀ"“«]/.test(x)).pop() || avK.pop() || ''; const mp = par.match(reCode);
+      sous = k > 0 ? { parent: mp && /^\d+$/.test(mp[1]) ? mp[1] : '', parentDes: (mp ? mp[2] : par).trim() } : { ...out[out.length - 1].sous }; }
+    const codes = sous ? [prev] : seg.filter(x => /^[|\[]?\s*\d{1,3}(?:[a-z](?![a-zA-Zéèà]))?\s*[|\]\[]?\s*[A-ZÉÈÀ"“«]/.test(x) && !/^\d+\s*(ce prix|[*•])/i.test(x));
     const h = codes.length ? codes[codes.length - 1] : (avant[avant.length - 1] || ''); let code = '', des = h, fig = null;
     const mc = h.match(/^[|\[]?\s*(\d{1,3}(?:[a-z](?![a-zA-Zéèà]))?)\s*[|\]\[]?\s*(.*)$/); if (mc && /[A-Za-zÉ]/.test(mc[2].charAt(0))) { code = mc[1].replace(/\s/g, '').toLowerCase(); des = mc[2]; }
     const mf = des.match(/\s(\d+(?:[.,;]\d{1,2})?)\s*€?$/); if (mf) { fig = parseFloat(mf[1].replace(/[;,]/, '.')); des = des.slice(0, mf.index).trim(); }
     const ecart = pu != null && fig != null && Math.abs(pu - fig) > 0.004;
     // prix en lettres retenu (il prime), sauf lecture douteuse du scan : on propose alors le prix en chiffres, à confirmer
     const retenu = pu == null ? fig : ecart && LX.doute ? fig : pu;
-    out.push({ code, des: des.replace(/^[|\s]+/, ''), u: uniteBPU(m[2]), pu: retenu, puLettres: pu, puChiffres: fig, lettres: m[3].trim(), doute: LX.doute, ecart, aVerifier: ecart || pu == null || (LX.doute && fig == null) });
+    out.push({ code, sous, des: des.replace(/^[|\s]+/, ''), u: uniteBPU(m[2]), pu: retenu, puLettres: pu, puChiffres: fig, lettres: m[3].trim(), doute: LX.doute, ecart, aVerifier: ecart || pu == null || (LX.doute && fig == null) });
   });
+  // sous-articles sans n° lisible : n° du parent + lettre (a, b, c…)
+  for (let i = 0; i < out.length; i++) { const x = out[i]; if (!x.sous) continue; const grp = [i]; while (i + 1 < out.length && out[i + 1].sous && out[i + 1].sous.parentDes === x.sous.parentDes) grp.push(++i);
+    let par = x.sous.parent; const lu = grp.map(j => out[j].code).find(c => /^\d+[a-z]$/.test(c)); if (lu) par = lu.replace(/[a-z]$/, '');
+    { const av = out.slice(0, grp[0]).reverse().find(y => /^\d+/.test(y.code)); if (par && av && parseInt(par) < parseInt(av.code)) par = ''; }
+    if (!par) { const av = out.slice(0, grp[0]).reverse().find(y => /^\d+/.test(y.code)); const ap = out.slice(i + 1).find(y => /^\d+/.test(y.code)); const a0 = av ? parseInt(av.code) : null, b0 = ap ? parseInt(ap.code) : null; if (b0 != null && a0 != null && b0 - a0 === 2) par = String(a0 + 1); }
+    if (par) grp.forEach((j, n) => { if (!/^\d+[a-z]$/.test(out[j].code) || parseInt(out[j].code) !== +par) { out[j].code = par + 'abcdefghijklmnop'[n]; out[j].deduit = true; } }); }
   // n° illisibles : déduits des n° voisins quand la suite est continue
   const nv = c => /^\d+$/.test(c) ? +c : null;
   for (let i = 0; i < out.length; i++) { if (out[i].code) continue; let j = i; while (j < out.length && !out[j].code) j++;
@@ -1444,10 +1456,10 @@ function bpuEnReference(art, de) {
   const lignes = {}, parCode = {}; let n = 0; const nonRel = []; const DE = de ? Object.values(de.lignes || {}) : [];
   let dernier = null;
   art.forEach(x => { let code = x.code, ch = '';
-    const dir = code && DE.find(l => normCode(l.code) === normCode(code));
+    const dir = code && !x.deduit && DE.find(l => normCode(l.code) === normCode(code));
     if (dir) { ch = dir.ch; }
-    else if (DE.length) { const M = mots(x.des); const dM = [...M].filter(w => /\d/.test(w)); let best = null; DE.forEach(l => { const N = mots(l.des); if (!N.size || !M.size) return; const dN = [...N].filter(w => /\d/.test(w)); if (dM.length && dN.length && !dM.some(w => N.has(w))) return; let c = 0; M.forEach(w => { if (N.has(w)) c++; }); const sc = c / Math.max(M.size, N.size); if (!best || sc > best.sc) best = { sc, l }; });
-      if (best && best.sc >= (code ? 0.8 : 0.6)) { code = best.l.code; ch = best.l.ch; } }
+    else if (DE.length) { const M = mots(x.des); const dM = [...M].filter(w => /\d/.test(w)); let best = null; DE.forEach(l => { const N = mots(l.des); if (!N.size || !M.size) return; const dN = [...N].filter(w => /\d/.test(w)); if (dM.length && dN.length && !dM.some(w => N.has(w))) return; let c = 0; M.forEach(w => { if (N.has(w)) c++; }); const sc = c / Math.max(M.size, N.size) + (code && normCode(l.code) === normCode(code) ? 0.15 : 0); if (!best || sc > best.sc) best = { sc, l }; });
+      if (best && best.sc >= (code && !x.deduit ? 0.8 : 0.6)) { code = best.l.code; ch = best.l.ch; } }
     if (!code) { nonRel.push(x.des); return; } code = normCode(code);
     const key = ch + '|' + code; if (lignes[key]) return; lignes[key] = { code, ch, des: x.des, u: x.u, q: null, pu: x.pu != null && x.pu !== '' ? +x.pu : null, bpu: x }; x.codeRel = code; (parCode[code] = parCode[code] || []).push(lignes[key]); n++; dernier = code; });
   return { lignes, parCode, n, nonRel, articles: art.length };
@@ -1910,10 +1922,10 @@ function ctrlCtx(){const a=A();if(S.cN==null||S.cN>=a.decomptes.length)S.cN=Math
 /* vérification / correction des prix lus dans un BPU scanné */
 function bpuVerif(a,k){const r=refsDe(a)[k];if(!r||!r.art)return;let seul=r.art.some(x=>x.aVerifier&&!x.verifie);
  const draw=()=>{const L=r.art.map((x,i)=>({x,i})).filter(o=>!seul||o.x.aVerifier);
-  return `<p class="hint">Le prix en lettres prime ; en cas de lecture douteuse du scan, choisis le bon prix ou saisis-le. Le n° de prix peut aussi être corrigé.</p>
+  return `<p class="hint">Le prix en lettres prime ; en cas de lecture douteuse du scan, choisis le bon prix ou saisis-le. Le n° de prix peut aussi être corrigé : <span style="background:#fde2e2;padding:0 4px">n° non lu</span> <span style="background:#fff4e5;padding:0 4px">n° déduit (à vérifier)</span>. Les articles « parents » sans prix (ex. 18 pour 18a, 18b) ne sont pas repris.</p>
   <label class="row" style="gap:6px;margin-bottom:6px"><input type="checkbox" id="bvSeul"${seul?' checked':''}> n'afficher que les prix à vérifier (${r.art.filter(x=>x.aVerifier).length})</label>
   <div class="scroll" style="max-height:60vh"><table class="t"><thead><tr><th>N°</th><th>Désignation</th><th>U</th><th class="r">En chiffres</th><th>En lettres (lu)</th><th class="r">Prix retenu</th></tr></thead><tbody>
-  ${L.map(({x,i})=>`<tr style="${x.aVerifier&&!x.verifie?'background:#fff4e5':''}"><td><input data-bvc="${i}" value="${esc(x.codeRel||x.code||'')}" style="width:56px"></td><td style="max-width:300px">${esc(x.des.slice(0,90))}</td><td>${esc(x.u)}</td>
+  ${L.map(({x,i})=>`<tr style="${x.aVerifier&&!x.verifie?'background:#fff4e5':''}"><td><input data-bvc="${i}" value="${esc(x.codeRel||x.code||'')}" style="width:56px${!(x.codeRel||x.code)?';background:#fde2e2':x.deduit&&!x.codeRel?';background:#fff4e5':''}" title="${!(x.codeRel||x.code)?'N° non lu : à saisir':x.deduit?'N° déduit des n° voisins : à vérifier':''}"></td><td style="max-width:300px">${esc(x.des.slice(0,90))}</td><td>${esc(x.u)}</td>
    <td class="r">${x.puChiffres!=null?`<button class="btn sm" data-bvp="${i}" data-v="${x.puChiffres}">${nb(x.puChiffres)}</button>`:'—'}</td>
    <td style="max-width:260px"><span class="hint" style="margin:0">${esc(x.lettres||'')}</span>${x.puLettres!=null?` <button class="btn sm" data-bvp="${i}" data-v="${x.puLettres}">${nb(x.puLettres)}</button>`:''}</td>
    <td class="r"><input class="n" data-bvv="${i}" value="${x.pu==null?'':esc(nbs(x.pu))}" style="width:90px"></td></tr>`).join('')}</tbody></table></div>`};
