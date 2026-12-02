@@ -185,6 +185,15 @@ function deriver(a, prim) {
 const CLES = ['base', 'rev', 'revPaye', 'ht', 'tva', 'tvaBase', 'tvaRev', 'autoliq', 'brut', 'rg', 'pen', 'remb', 'net'];
 const somme = (ints, o) => { const t = {}; CLES.forEach(k => t[k] = 0); ints.forEach(i => CLES.forEach(k => t[k] = r2(t[k] + (o[i.id][k] || 0)))); return t; };
 
+/* formule applicable à un décompte : celle du marché, ou celle d'un avenant (depuis l'origine ou à partir d'un décompte) */
+function prixDec(a, d) {
+  const P = a.prix || {}; let best = null;
+  (a.avn || []).forEach(v => { const f = v.formule; if (!f || !f.on || !(f.termes || []).some(t => t.nom)) return;
+    if (f.depuis === 'decompte' && !(d && num(d.num) >= num(f.dec))) return;
+    if (!best || num(v.num) >= num(best.v.num)) best = { v, f }; });
+  if (!best) return P;
+  const f = best.f; return { ...P, fixe: f.fixe !== '' && f.fixe != null ? num(f.fixe) : P.fixe, termes: f.termes.filter(t => t.nom), mo: f.mo || P.mo, avenant: best.v.num, depuis: f.depuis === 'decompte' ? f.dec : '' };
+}
 function calc(a) {
   const ints = a.intervenants, tit = ints.find(i => i.type === 'titulaire') || ints[0];
   const P = a.prix || {};
@@ -209,7 +218,7 @@ function calc(a) {
       Mtot = r2(Mtot + M[i.id]); cumBase[i.id] = r2(cumBase[i.id] + M[i.id]);
     });
     let x = 0, C = null, manque = false;
-    if (P.type === 'revision') { if (P.annuelle && moisIdx(a, d) === '') { x = 0; C = 1; } else { const c = coefficient(P, d.idx); if (c) { x = c.x; C = c.C; } else manque = true; } }
+    if (P.type === 'revision') { if (P.annuelle && moisIdx(a, d) === '') { x = 0; C = 1; } else { const c = coefficient(prixDec(a, d), d.idx); if (c) { x = c.x; C = c.C; } else manque = true; } }
     else if (P.type === 'actualisation') { if (xAct == null) manque = true; else x = xAct; }
     x = x || 0;
     const revMoisBrut = Mtot * x; revTotBrut = r2(revTotBrut + r2(revMoisBrut));
@@ -635,7 +644,7 @@ const nomIdx = m => m[4] ? m[4].toUpperCase() : (m[1].toUpperCase() + String(+m[
 const idxDans = s => { const out = []; let m; RE_IDX.lastIndex = 0; while ((m = RE_IDX.exec(s))) out.push({ nom: nomIdx(m), i: m.index, fin: m.index + m[0].length }); return out; };
 function lireFormules(txt) {
   const t = txt.normalize('NFKC').replace(/ /g, ' ').replace(/[’]/g, "'").replace(/[−–—]/g, '-').replace(/\t/g, ' ');
-  const L = t.split(/\n/).map(x => x.replace(/\s+/g, ' ').trim()).map(x => /^(C\s*n?|P|Cn)\s*=/i.test(x) ? x.replace(/(\d+(?:[,.]\d+)?)\s*%/g, (m, v) => String(+(+v.replace(',', '.') / 100).toFixed(4))).replace(/\b([IJ])\s*n\s*\/\s*\1\s*[o0]\b/g, 'Index(n) / Index(o)') : x);
+  const L = t.split(/\n/).map(x => x.replace(/\s+/g, ' ').trim()).map(x => /^(C\s*n?|P|Cn)\s*=/i.test(x) ? x.replace(/(\d)(?=(TP|BT|EV|ING)\s*\d)/gi, '$1 ').replace(/([a-z])(?=(TP|BT|EV|ING)\s*\d)/g, '$1 ').replace(/(\d+(?:[,.]\d+)?)\s*%/g, (m, v) => String(+(+v.replace(',', '.') / 100).toFixed(4))).replace(/\b([IJ])\s*n\s*\/\s*\1\s*[o0]\b/g, 'Index(n) / Index(o)') : x);
   const res = { formules: [], mo: null, alertes: [], extrait: [] };
   const num = s => +s.replace(',', '.');
   const ctxAvant = (k, n) => L.slice(Math.max(0, k - n), k).reverse();
@@ -701,7 +710,9 @@ if (typeof module !== 'undefined') module.exports.lireFormules = lireFormules;
 /* Référence composée de plusieurs pièces (marché, avenants, prix nouveaux, DGD) : la pièce la plus basse dans la liste l'emporte */
 function combinerReferences(refs) {
   const lignes = {}, parCode = {}; let n = 0;
-  (refs || []).filter(r => r && r.actif !== false && r.lignes).forEach(r => {
+  // le BPU prime sur le détail estimatif pour les prix ; les avenants, prix nouveaux et DGD restent dans l'ordre de la liste, après
+  const rang = r => /^BPU/i.test(r.type || '') ? 1 : /^March/i.test(r.type || '') ? 0 : 2; const ecarts = [];
+  (refs || []).filter(r => r && r.actif !== false && r.lignes).map((r, i) => ({ r, i })).sort((x, y) => rang(x.r) - rang(y.r) || x.i - y.i).map(x => x.r).forEach(r => {
     const nom = r.type ? `${r.type}${r.fichier ? ' – ' + r.fichier : ''}` : r.fichier;
     Object.values(r.lignes).forEach(l => {
       const key = l.ch + '|' + l.code;
@@ -710,10 +721,10 @@ function combinerReferences(refs) {
       if (!cur) { cur = lignes[key] = { code: l.code, ch: l.ch, des: l.des, u: l.u, q: null, pu: null, srcQ: '', srcPU: '' }; (parCode[l.code] = parCode[l.code] || []).push(cur); n++; }
       if (l.des) cur.des = l.des; if (l.u) cur.u = l.u;
       if (l.q != null) { cur.q = l.q; cur.srcQ = nom; }
-      if (l.pu != null) { cur.pu = l.pu; cur.srcPU = nom; }
+      if (l.pu != null) { if (/^BPU/i.test(r.type || '') && cur.pu != null && /^March/i.test(cur.srcPU) && Math.abs(cur.pu - l.pu) > 0.004) ecarts.push({ code: l.code, des: cur.des, de: cur.pu, bpu: l.pu }); cur.pu = l.pu; cur.srcPU = nom; }
     });
   });
-  return { lignes, parCode, n };
+  return { lignes, parCode, n, ecartsBPU: ecarts };
 }
 if (typeof module !== 'undefined') module.exports.combinerReferences = combinerReferences;
 
@@ -879,6 +890,12 @@ function lirePiecesMarche(pieces, opt) {
       const noms = []; L.forEach((l, i) => { if (/pour le compte de la soci[ée]t[ée]\s*[,:]?\s*$|^le co[- ]?traitant|d[ée]nomination sociale|raison sociale/i.test(l)) { for (let k = i + 1; k < i + 4; k++) { const n = (L[k] || '').replace(/^[:\s]+/, ''); if (n && /[A-Z]{3}/.test(n) && !/num[ée]ro|siren|siret|identit[ée]|code d|\(APE\)|……|\.\.\.\.|:\s*$|CCAG|CCAP|article|^(du|de|des|la|le|les)\b/i.test(n) && !/adresse|siret|courriel|t[ée]l/i.test(n) && n.length < 70) { if (!noms.includes(n)) noms.push(n); break; } } } });
       if (noms.length) add('titulaire', noms.length > 1 && /groupement/i.test(T) ? "Groupement d'entreprises " + noms.join(' - ') : noms[0], src, { membres: noms });
       if ((m = T.match(/notifi[ée]e? le\s*:?\s*([^\n]{6,30})/i)) && dateFr(m[1])) add('dateNotif', dateFr(m[1]), src);
+      // répartition des travaux entre les membres du groupement (annexe de l'AE)
+      { const i0 = L.findIndex(l => /r[ée]partition\s+(des\s+)?(travaux|prestations|montants)/i.test(l)); if (i0 >= 0) { const R = [];
+        for (let k = i0 + 1; k < Math.min(L.length, i0 + 25); k++) { const l = L[k]; const v = montantsDans(l); if (/^total/i.test(l) && v.length) break; if (v.length >= 2) { const nom = l.replace(/[\d\s.,€]+$/, '').replace(/\s+(TOTAL|HT|TVA|TTC)\b.*$/i, '').trim(); if (nom && !/^(total|ht|tva|ttc|objet|ma[iî]tre)/i.test(nom) && /[A-Za-z]{3}/.test(nom)) R.push({ nom, ht: v[0] }); } }
+        if (R.length >= 2) add('repartition', R, src, { total: Math.round(R.reduce((x, y) => x + y.ht, 0) * 100) / 100 }); } }
+      { const R2 = lireRepartitionTexte(T); if (R2.length >= 2) add('repartition', R2, src, { total: Math.round(R2.reduce((x, y) => x + y.ht, 0) * 100) / 100 }); }
+      { const noms2 = [...noms, ...((P.repartition && P.repartition.v) || []).map(x => x.nom)]; const C = lireComptes(T, noms2).filter(c => c.nom); if (C.length >= 2 || (C.length && noms.length > 1)) add('comptes', C, src); }
       if (/\[?\s*[xX✓☒■]\s*\]?\s*ne refuse/i.test(T)) add('avanceDemandee', true, src); else if (/\[?\s*[xX✓☒■]\s*\]?\s*refuse/i.test(T)) add('avanceDemandee', false, src);
       const B = lireBanque(T); const ib = B.ibans.find(x => x.valide); if (ib) add('iban', ib.iban, src, { bic: B.bics[0] || '', autres: B.ibans.filter(x => x.valide).map(x => x.iban) });
       if (B.bics[0]) add('bic', B.bics[0], src);
@@ -928,7 +945,8 @@ function calcOS(L) {
     if (o.debut && !fin && !rest) { debut = o.debut; enMois = n0(o.delM) > 0; const R = ajJ(edate(jISO(o.debut), n0(o.delM)), 7 * n0(o.delS)); fin = workday(R, n0(o.delJ) - 1); e.depart = true; }
     const cong = o.congDu && o.congAu ? nbJours(jISO(o.congDu), jISO(o.congAu)) : 0;
     const differer = rest && o.reprise;
-    const cal = cong + n0(o.proC);
+    const neut = (o.neut || []).filter(x => x.du && x.au && x.au >= x.du).reduce((t, x) => t + nbJours(jISO(x.du), jISO(x.au)) + 1, 0);
+    const cal = cong + neut + n0(o.proC); if (neut) e.neutralise = neut;
     if ((n0(o.proM) || n0(o.proS) || n0(o.proJ) || cal) && !differer) {
       if (fin) fin = workday(ajJ(edate(fin, n0(o.proM)), 7 * n0(o.proS) + cal), n0(o.proJ));
       else if (rest) rest = { m: rest.m + n0(o.proM), s: rest.s + n0(o.proS) + Math.trunc(cal / 7), j: rest.j + n0(o.proJ) + Math.round((cal % 7) * 5 / 7) };
@@ -978,6 +996,7 @@ function lireOS(txt) {
   for (const c of clauses) {
     const ds = datesDans(c), apres = (c.match(/compter du\s+(.{6,25})/i) || [])[1]; const dA = apres ? dateFr(apres) : ds[0];
     if (/pr[ée]paration/i.test(c)) { if (dA) o.prep = dA; continue; }
+    if (/neutralis/i.test(c)) { const du = c.match(/\bdu\s+(.{6,25}?)\s+au\s+(.{6,25}?)(?:\s+inclus|[,.;]|\s+pour|\s+en raison|$)/i); if (du && dateFr(du[1]) && dateFr(du[2])) { o.neut = o.neut || []; const mo = c.match(/(?:pour|en raison d[eu']s?|du fait d[eu']s?)\s+(.*)$/i); o.neut.push({ du: dateFr(du[1]), au: dateFr(du[2]), motif: mo ? mo[1].replace(/\.$/, '').trim() : '' }); if (!o.type) o.type = 'neutralisation'; } continue; }
     if (/surseoir|arr[êe]t|suspen|interromp/i.test(c)) { const du = c.match(/\bdu\s+(.{6,25}?)\s+au\s+(.{6,25})/i); if (du && dateFr(du[1]) && dateFr(du[2])) { o.arret = dateFr(du[1]); o.reprise = dateFr(du[2]); } else if (dA) o.arret = dA;
       const mo = c.match(/(?:pour (?:permettre|les raisons? suivantes?|le raison suivante)|en raison)\s*:?\s*(.*)$/i); if (mo) o.motif = mo[1].trim(); continue; }
     if (/repren|reprise|terminer/i.test(c)) { if (dA) o.reprise = dA; continue; }
@@ -1014,6 +1033,10 @@ function texteOS(o, e, opt = {}) {
   if (o.reprise) L.push(` - ${o.arret ? 'Reprendre' : 'reprendre'} les travaux à compter du ${D(o.reprise)}.`);
   const pro = []; if (n0(o.proM)) pro.push(n0(o.proM) + ' mois'); if (n0(o.proS)) pro.push(n0(o.proS) + ' semaine(s)'); if (n0(o.proJ)) pro.push(n0(o.proJ) + ' jour(s) ouvré(s)'); if (o.congDu && o.congAu) pro.push('congés du ' + D(o.congDu) + ' au ' + D(o.congAu));
   if (pro.length && !(o.motif && !o.debut && !o.reprise && !o.arret)) L.push(` - prendre note de la prolongation du délai d’exécution : ${pro.join(', ')}.`);
+  const NE = (o.neut || []).filter(x => x.du && x.au);
+  if (NE.length) { const tot = NE.reduce((t, x) => t + nbJours(jISO(x.du), jISO(x.au)) + 1, 0);
+    NE.forEach(x => L.push(` - prendre note de la neutralisation de la période du ${D(x.du)} au ${D(x.au)} inclus${x.motif ? ' ' + (/^(pour|en raison|du fait)/i.test(x.motif) ? '' : 'pour ') + x.motif.replace(/\.$/, '') : ''}.`));
+    L.push(` - le délai d’exécution est prolongé d’autant, soit ${tot} jour${tot > 1 ? 's' : ''} calendaire${tot > 1 ? 's' : ''}.`); }
   if (o.debut) L.push(`Délai d’exécution : ${texteDelai({ m: n0(o.delM), s: n0(o.delS), j: n0(o.delJ) })}`);
   else if (e && e.restant) L.push(`Délai d’exécution restant au ${D(e.restAu)} : ${texteDelai(e.restant)}`);
   if (e && e.fin) L.push(`(date de fin de travaux contractuelle au : ${e.fin.split('-').reverse().join('/')})`);
@@ -1327,6 +1350,102 @@ function lireRevision(lignes) {
 
 if (typeof module !== 'undefined') Object.assign(module.exports, { lireRevision });
 
+if (typeof module !== 'undefined') Object.assign(module.exports, { prixDec });
+
+/* ===== Comptes bancaires de plusieurs entreprises (AE, avenant, RIB scannés) et répartition entre co-traitants ===== */
+function corrigerIban(raw) {
+  // tolérance OCR : lettres prises pour des chiffres dans la partie numérique, puis correction d'un seul caractère par la clé
+  let x = raw.replace(/[\s.\-|_\[\]]/g, '').toUpperCase();
+  if (/^F[A-Z0-9]/.test(x) && !/^FR/.test(x)) x = 'FR' + x.slice(2);
+  const map = { O: '0', Q: '0', D: '0', I: '1', L: '1', T: '7', Z: '2', S: '5', B: '8', G: '6', A: '4' };
+  if (x.length > 27) { const k = x.slice(2).search(/[A-Z]{3}/); if (k > 0 && k + 2 >= 27) x = x.slice(0, k + 2); }
+  x = x.slice(0, 2) + x.slice(2).replace(/[OQDILTZSBGA]/g, c => map[c]);
+  if (x.length > 27 && /^FR\d{25}/.test(x)) x = x.slice(0, 27);
+  if (x.length !== 27 || !/^FR\d{25}$/.test(x)) return null;
+  if (ibanValide(x)) return { iban: fmtIban(x), sur: true };
+  const cands = [];
+  for (let i = 2; i < 27; i++) for (let d = 0; d <= 9; d++) { const y = x.slice(0, i) + d + x.slice(i + 1); if (y !== x && ibanValide(y)) cands.push(y); }
+  return cands.length ? { iban: fmtIban(cands[0]), sur: false, autres: cands.slice(1, 4).map(fmtIban) } : null;
+}
+function lireComptes(txt, noms) {
+  const L = String(txt).normalize('NFKC').split('\n'); const out = []; const vus = new Set();
+  const nz = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\b(SAS|SARL|SA|EURL|SNC|TP|ENTREPRISE|ETS|GROUPEMENT|D'ENTREPRISES?)\b/g, ' ').replace(/[^A-Z0-9]+/g, ' ').trim();
+  const cles = (noms || []).map(n => ({ n, k: nz(n).split(' ').filter(w => w.length >= 3) })).filter(x => x.k.length);
+  L.forEach((l, i) => {
+    const re = /F[RA:]\s?[0-9A-Z]{2}(?:[\s.\-]?[0-9A-Z]){22,24}/g; let m;
+    while ((m = re.exec(l))) { const r = corrigerIban(m[0]); if (!r || vus.has(r.iban)) continue; vus.add(r.iban);
+      const bic = ((l.slice(m.index + m[0].length).match(/\b([A-Z]{4}FR[A-Z0-9]{2}(?:[A-Z0-9]{3})?)\b/) || L.slice(i, i + 3).join(' ').match(/\b([A-Z]{4}FR[A-Z0-9]{2}(?:[A-Z0-9]{3})?)\b/)) || [])[1] || '';
+      let best = null; for (let d = -14; d <= 8; d++) { const t = nz(L[i + d] || ''); if (!t) continue; for (const c of cles) { const hit = c.k.filter(w => t.includes(w)).length; if (hit) { const sc = hit * 10 - Math.abs(d) + (/titulaire du compte|account owner/i.test(L[i + d - 1] || '') ? 5 : 0); if (!best || sc > best.sc) best = { sc, nom: c.n }; } } }
+      if (!r.sur && r.autres && r.autres.length) { const all = [r.iban, ...r.autres]; const T = L.join(' ').replace(/\s+/g, ' '); const ok = all.find(c => { const b = c.replace(/\s/g, '').slice(4, 9); return T.includes(b); }); if (ok) { r.autres = all.filter(c => c !== ok); r.iban = ok; } }
+      out.push({ iban: r.iban, sur: r.sur, autres: r.autres || [], bic, nom: best ? best.nom : '', ligne: i }); }
+  });
+  return out;
+}
+function lireRepartitionTexte(txt) {
+  const L = String(txt).normalize('NFKC').split('\n'); const i0 = L.findIndex(l => /r[ée]partition/i.test(l)); if (i0 < 0) return [];
+  const R = []; let tr = ''; for (let k = i0 + 1; k < Math.min(L.length, i0 + 30); k++) { const tm = L[k].match(/tranche\s+(ferme|optionnelle\s*n?°?\s*\d*)/i); if (tm && !/:\s*[\d]/.test(L[k])) tr = /ferme/i.test(tm[1]) ? 'TF' : 'TO' + ((tm[1].match(/\d+/) || ['1'])[0]); const m = L[k].match(/^\s*[-•]?\s*([A-ZÀ-Ü][A-Za-zÀ-ÿ0-9 .&'’-]{1,40}?)\s*:\s*(-?[\d\s  ]+(?:[.,]\d{1,2})?)\s*€?/); if (m) { const v = parseFloat(m[2].replace(/[\s  ]/g, '').replace(',', '.')); if (v > 0) R.push({ nom: m[1].trim(), ht: v, tranche: tr }); } else if (R.length && /^\s*[A-Z]/.test(L[k]) && /incidence|montant de l|signature/i.test(L[k])) break; }
+  return R;
+}
+if (typeof module !== 'undefined') Object.assign(module.exports, { lireComptes, lireRepartitionTexte, corrigerIban });
+
+/* ===== Bordereau des prix unitaires (BPU) : prix en lettres (qui priment), unité, désignation ===== */
+function lettresEnNombre(s) {
+  const V = { zero: 0, 'zéro': 0, un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10, onze: 11, douze: 12, treize: 13, quatorze: 14, quinze: 15, seize: 16, vingt: 20, vingts: 20, trente: 30, quarante: 40, cinquante: 50, soixante: 60, septante: 70, huitante: 80, nonante: 90 };
+  const fix = w => ({ vinat: 'vingt', vingf: 'vingt', vinqt: 'vingt', cinquante: 'cinquante', quarre: 'quatre', quatte: 'quatre', soixanle: 'soixante', milles: 'mille', cents: 'cent' })[w] || w;
+  const nb = txt => { const T = txt.toLowerCase().replace(/[-–]/g, ' ').replace(/\bet\b/g, ' ').split(/\s+/).map(fix).filter(Boolean); let tot = 0, cur = 0, ok = false;
+    for (let i = 0; i < T.length; i++) { const w = T[i];
+      if (w in V) { if (w.startsWith('vingt') && i > 0 && T[i - 1] === 'quatre' && cur % 100 === 4) { cur += 76; } else cur += V[w]; ok = true; }
+      else if (w === 'cent') { cur = (cur || 1) * 100; ok = true; }
+      else if (w === 'mille') { tot += (cur || 1) * 1000; cur = 0; ok = true; }
+      else if (/^millions?$/.test(w)) { tot += (cur || 1) * 1e6; cur = 0; ok = true; }
+      else if (/^\d+$/.test(w)) { cur += +w; ok = true; }
+    } return ok ? tot + cur : null; };
+  const t = String(s || '').toLowerCase().replace(/[’']/g, ' ');
+  const m = t.match(/^(.*?)\beuros?\b(.*)$/); if (!m) return null;
+  const e = nb(m[1]); if (e == null) return null;
+  const c = m[2].replace(/\b(cents?|centimes?)\b.*$/, '').trim(); const cv = c ? nb(c) : 0;
+  return Math.round((e + (cv || 0) / 100) * 100) / 100;
+}
+function uniteBPU(s) { const t = String(s || '').toLowerCase();
+  return /forfait/.test(t) ? 'F' : /m[eè]tre cube|m3/.test(t) ? 'm3' : /m[eè]tre carr|m2/.test(t) ? 'm2' : /d[ée]cim[eè]tre/.test(t) ? 'dm/ml' : /m[eè]tre lin|m[eè]tre\b/.test(t) ? 'ml' : /heure/.test(t) ? 'h' : /tonne/.test(t) ? 't' : /kilo/.test(t) ? 'kg' : /jour/.test(t) ? 'j' : /unit|pi[eè]ce|ensemble/.test(t) ? 'u' : ''; }
+function lireBPU(txt) {
+  const L = String(txt).normalize('NFKC').split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (!/bordereau des prix/i.test(L.slice(0, 120).join(' '))) return null;
+  const reP = /^(Le|La|Les|L')\s*([^:]{2,45})\s*:\s*(.+?euros?.*)$/i; const out = []; let deb = 0;
+  const parasite = l => /^(N°|N\s*°|D[ée]signation des prix|Prix en chiffres|Prix unitaire|il|ii|\|)$/i.test(l) || /D[ée]signation des prix unitaires|valeur en toutes lettres/i.test(l);
+  L.forEach((l, i) => { const m = l.match(reP); if (!m) return; const pu = lettresEnNombre(m[3]);
+    const seg = L.slice(deb, i); deb = i + 1; const k = seg.findIndex(x => /^ce prix r[ée]mun[eè]re/i.test(x));
+    const avant = (k >= 0 ? seg.slice(0, k) : seg.slice(0, 2)).filter(x => !parasite(x) && !/^[*•]/.test(x));
+    const codes = seg.filter(x => /^[|\[]?\s*\d{1,3}(?:[a-z](?![a-zA-Zéèà]))?\s*[|\]\[]?\s*[A-ZÉÈÀ"“«]/.test(x) && !/^\d+\s*(ce prix|[*•])/i.test(x));
+    const h = codes.length ? codes[codes.length - 1] : (avant[avant.length - 1] || ''); let code = '', des = h, fig = null;
+    const mc = h.match(/^[|\[]?\s*(\d{1,3}(?:[a-z](?![a-zA-Zéèà]))?)\s*[|\]\[]?\s*(.*)$/); if (mc && /[A-Za-zÉ]/.test(mc[2].charAt(0))) { code = mc[1].replace(/\s/g, '').toLowerCase(); des = mc[2]; }
+    const mf = des.match(/\s(\d+(?:[.,;]\d{1,2})?)\s*€?$/); if (mf) { fig = parseFloat(mf[1].replace(/[;,]/, '.')); des = des.slice(0, mf.index).trim(); }
+    out.push({ code, des: des.replace(/^[|\s]+/, ''), u: uniteBPU(m[2]), pu: pu != null ? pu : fig, puLettres: pu, puChiffres: fig, ecart: pu != null && fig != null && Math.abs(pu - fig) > 0.004 });
+  });
+  // n° illisibles : déduits des n° voisins quand la suite est continue
+  const nv = c => /^\d+$/.test(c) ? +c : null;
+  for (let i = 0; i < out.length; i++) { if (out[i].code) continue; let j = i; while (j < out.length && !out[j].code) j++;
+    const a0 = i > 0 ? nv(out[i - 1].code) : 0, b0 = j < out.length ? nv(out[j].code) : null;
+    if (a0 != null && (b0 == null ? j === out.length : b0 - a0 - 1 === j - i)) for (let k = i; k < j; k++) { out[k].code = String(a0 + k - i + 1); out[k].deduit = true; }
+    i = j; }
+  return out.length ? out : null;
+}
+/* rattache les articles du BPU aux lignes du détail estimatif (n° lu, sinon désignation la plus proche) */
+function bpuEnReference(art, de) {
+  const mots = s => new Set(String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length > 2));
+  const lignes = {}, parCode = {}; let n = 0; const nonRel = []; const DE = de ? Object.values(de.lignes || {}) : [];
+  let dernier = null;
+  art.forEach(x => { let code = x.code, ch = '';
+    const dir = code && DE.find(l => normCode(l.code) === normCode(code));
+    if (dir) { ch = dir.ch; }
+    else if (DE.length) { const M = mots(x.des); const dM = [...M].filter(w => /\d/.test(w)); let best = null; DE.forEach(l => { const N = mots(l.des); if (!N.size || !M.size) return; const dN = [...N].filter(w => /\d/.test(w)); if (dM.length && dN.length && !dM.some(w => N.has(w))) return; let c = 0; M.forEach(w => { if (N.has(w)) c++; }); const sc = c / Math.max(M.size, N.size); if (!best || sc > best.sc) best = { sc, l }; });
+      if (best && best.sc >= (code ? 0.8 : 0.6)) { code = best.l.code; ch = best.l.ch; } }
+    if (!code) { nonRel.push(x.des); return; } code = normCode(code);
+    const key = ch + '|' + code; if (lignes[key]) return; lignes[key] = { code, ch, des: x.des, u: x.u, q: null, pu: x.pu, bpu: x }; (parCode[code] = parCode[code] || []).push(lignes[key]); n++; dernier = code; });
+  return { lignes, parCode, n, nonRel, articles: art.length };
+}
+if (typeof module !== 'undefined') Object.assign(module.exports, { lettresEnNombre, lireBPU, bpuEnReference });
+
 </script>
 <script>
 {
@@ -1542,14 +1661,16 @@ function lireSDMX(xml){const doc=new DOMParser().parseFromString(xml,'applicatio
  return out}
 function besoinsIndex(a){const P=a.prix,mois=new Set();if(P.type==='ferme')return null;if(P.mo)mois.add(P.mo);
  a.decomptes.forEach(d=>{const m=moisIdx(a,d);if(m)mois.add(m)});if(P.type==='actualisation'&&P.moisDebut)mois.add(addMonths(P.moisDebut,-num(P.decalage)));
- const noms=P.termes.map(k=>k.nom).filter(n=>IDBANK[n]);const inconnus=P.termes.map(k=>k.nom).filter(n=>!IDBANK[n]);const L=[...mois].sort();return {noms,inconnus,mois:L,debut:L[0]}}
+ (a.avn||[]).forEach(v=>{const f=v.formule;if(f&&f.on&&f.mo)mois.add(f.mo)});const tous=[...new Set([...P.termes,...(a.avn||[]).flatMap(v=>v.formule&&v.formule.on?v.formule.termes||[]:[])].map(k=>k.nom).filter(Boolean))];
+ const noms=tous.filter(n=>IDBANK[n]);const inconnus=tous.filter(n=>!IDBANK[n]);const L=[...mois].sort();return {noms,inconnus,mois:L,debut:L[0]}}
 function appliquerIndex(a,data){const P=a.prix;let rempli=0;const ecarts=[],manquants=[];
  const get=(nom,m)=>{const s=data[IDBANK[nom]];return s&&s[m]!=null?s[m]:null};
  S.insee=S.insee||{};Object.entries(IDBANK).forEach(([nom,id])=>{const s=data[id];if(s)Object.entries(s).forEach(([m,v])=>{S.lib[nom+'|'+m]=v;S.insee[nom+'|'+m]=v})});
  const poser=(obj,nom,m,lab)=>{const v=get(nom,m);if(v==null){manquants.push(`${nom} ${ml(m)}`);return}const cur=obj[nom];
   if(cur===''||cur==null){obj[nom]=v;rempli++}else if(Math.abs(num(cur)-v)>1e-9)ecarts.push({lab,nom,m,cur,v,obj})};
  P.termes.forEach(k=>{if(!IDBANK[k.nom])return;const v=get(k.nom,P.mo);if(v==null){if(P.mo)manquants.push(`${k.nom} ${ml(P.mo)} (Mo)`);return}if(k.i0===''||k.i0==null){k.i0=v;rempli++}else if(Math.abs(num(k.i0)-v)>1e-9)ecarts.push({lab:'Mo',nom:k.nom,m:P.mo,cur:k.i0,v,obj:k,cle:'i0'})});
- a.decomptes.forEach(d=>{d.idx=d.idx||{};const m=moisIdx(a,d);P.termes.forEach(k=>{if(IDBANK[k.nom]&&m)poser(d.idx,k.nom,m,'décompte n° '+d.num)})});
+ (a.avn||[]).forEach(v=>{const f=v.formule;if(!f||!f.on||!f.mo)return;(f.termes||[]).forEach(k=>{if(!IDBANK[k.nom])return;const x=get(k.nom,f.mo);if(x!=null&&(k.i0===''||k.i0==null)){k.i0=x;rempli++}})});
+ a.decomptes.forEach(d=>{d.idx=d.idx||{};const m=moisIdx(a,d);prixDec(a,d).termes.forEach(k=>{if(IDBANK[k.nom]&&m)poser(d.idx,k.nom,m,'décompte n° '+d.num)})});
  if(P.type==='actualisation'){P.idxDebut=P.idxDebut||{};const m=addMonths(P.moisDebut,-num(P.decalage));P.termes.forEach(k=>{if(IDBANK[k.nom]&&m)poser(P.idxDebut,k.nom,m,'actualisation')})}
  return {rempli,ecarts,manquants:[...new Set(manquants)]}}
 async function indexInsee(){const a=A();const B=besoinsIndex(a);if(!B){toast('Prix fermes : pas d\'index à récupérer');return}
@@ -1622,8 +1743,16 @@ ${coefAbs(P)?`<span class="pill ok">Part fixe ${nbs(P.fixe)} + coefficients ${nb
 
 function vInter(){const a=A();const sts=a.intervenants.filter(i=>i.type!=='titulaire');const sumST=sts.reduce((s,i)=>s+num(i.montant),0);
  const dep=num(a.montantMarche)-sumST;
- return `<h2>Titulaire & sous-traitants</h2><p class="hint">Chaque intervenant reçoit son propre certificat. En autoliquidation, la TVA des sous-traitants est versée au titulaire.</p>
-<div class="card"><div class="scroll"><table class="t"><thead><tr><th>Rôle</th><th>Raison sociale</th><th class="r">Montant sous-traité HT (DC4)</th><th>Statut</th><th>Banque</th><th>IBAN / RIB</th><th>BIC</th><th>TVA</th><th>Pièces</th></tr></thead><tbody>
+ const cots=a.intervenants.filter(i=>i.type==='cot');const tit=titDe(a);
+ const grp=cots.length?(()=>{const parts=trDe(a).some(t=>t.parts&&Object.keys(t.parts).length);const partM=parts?(()=>{const x=montantsMembre(a,tit);return r2(x.tf+x.to+x.avenants.reduce((s,y)=>s+y.ht,0))})():r2(num(a.montantMarche)-cots.reduce((s,i)=>s+num(i.montant),0));const ecartP=num(tit.part)&&Math.abs(num(tit.part)-partM)>0.005;const sansRib=[tit,...cots].filter(i=>!i.iban);
+  return `<div class="card"><h3 style="margin-top:0">Groupement d'entreprises — paiement direct de chaque membre</h3><div class="grid">${F('Nom du groupement (en-têtes)','grpNom',{ph:"Groupement d'entreprises "+[tit,...cots].map(i=>i.nom).join(' - ')})}${F('Type de groupement','grpType',{sel:[['solidaire','solidaire'],['conjoint','conjoint (mandataire solidaire)'],['conjointNS','conjoint (mandataire non solidaire)']]})}</div>
+  <table class="t" style="max-width:760px;margin-top:8px"><thead><tr><th>Membre</th><th class="n">Part HT</th><th>Compte à créditer</th></tr></thead><tbody>
+  <tr><td>Mandataire : <b>${esc(tit.nom||'?')}</b></td><td class="n">${eur(partM)}${ecartP?`<br><span class="pill warn">répartition lue : ${eur(num(tit.part))}</span>`:''}</td><td>${tit.iban?esc(tit.banque||'')+' · '+esc(tit.iban):'<span class="pill warn">RIB à renseigner</span>'}</td></tr>
+  ${cots.map(c=>`<tr><td>Co-traitant : <b>${esc(c.nom||'?')}</b></td><td class="n">${eur(num(c.montant))}</td><td>${c.iban?esc(c.banque||'')+' · '+esc(c.iban):'<span class="pill warn">RIB à renseigner</span>'}</td></tr>`).join('')}
+  <tr><td><b>Total</b></td><td class="n"><b>${eur(r2(partM+cots.reduce((s,i)=>s+num(i.montant),0)))}</b>${Math.abs(r2(partM+cots.reduce((s,i)=>s+num(i.montant),0))-num(a.montantMarche)-(parts?num(a.avenants):0))>0.01?`<br><span class="pill warn">marché${parts?' + avenants':''} : ${eur(num(a.montantMarche)+(parts?num(a.avenants):0))}</span>`:''}</td><td></td></tr></tbody></table>
+  <p class="hint" style="margin:8px 0 0">Chaque membre a son montant cumulé dans les décomptes et reçoit <b>son propre certificat de paiement</b>, son état d'éclatement et son export Chorus, payés <b>sur son RIB</b>. La part du mandataire = montant du marché − parts des co-traitants (avenants compris). ${sansRib.length?'Lis le RIB de chacun avec « Lire RIB / AE » ci-dessous.':''}</p></div>`})():'';
+ return `<h2>Titulaire & sous-traitants</h2><p class="hint">Chaque intervenant reçoit son propre certificat. En autoliquidation, la TVA des sous-traitants est versée au titulaire. En groupement avec un compte par entreprise, ajoute chaque co-traitant avec sa part et son RIB.</p>${grp}
+<div class="card"><div class="scroll"><table class="t"><thead><tr><th>Rôle</th><th>Raison sociale</th><th class="r">Montant HT (part co-traitant / DC4)</th><th>Statut</th><th>Banque</th><th>IBAN / RIB</th><th>BIC</th><th>TVA</th><th>Pièces</th></tr></thead><tbody>
 ${a.intervenants.map((it,i)=>{const T=it.type==='titulaire';return `<tr><td>${T?`<span class="pill mg">${a.intervenants.some(x=>x.type==='cot')?'Mandataire':'Titulaire'}</span>`:`<select data-p="intervenants.${i}.type" data-re="1" aria-label="Rôle"><option value="st"${it.type!=='cot'?' selected':''}>Sous-traitant</option><option value="cot"${it.type==='cot'?' selected':''}>Co-traitant</option></select>${it.type==='st'&&a.intervenants.some(x=>x.type==='cot')?`<br><select data-p="intervenants.${i}.de" data-re="1" aria-label="Sous-traitant de" style="margin-top:4px">${a.intervenants.filter(x=>x.type==='titulaire'||x.type==='cot').map(x=>`<option value="${x.id}"${(it.de||a.intervenants.find(y=>y.type==='titulaire').id)===x.id?' selected':''}>de ${esc(x.nom||'?')}</option>`).join('')}</select>`:''}`}</td>
 <td style="min-width:170px"><input data-p="intervenants.${i}.nom" value="${esc(it.nom)}" placeholder="Raison sociale" aria-label="Raison sociale"></td>
 <td style="min-width:140px">${T?`<span title="Montant ${a.typeMarche==='bc'?'du BC':'du marché'} moins les sous-traités">Dépense autorisée : <b>${eur(dep)}</b></span>`:NI(`intervenants.${i}.montant`,it.montant,{al:'Montant sous-traité'})}</td>
@@ -1632,7 +1761,7 @@ ${a.intervenants.map((it,i)=>{const T=it.type==='titulaire';return `<tr><td>${T?
 <td style="min-width:230px"><input data-p="intervenants.${i}.iban" value="${esc(it.iban)}" placeholder="FR76 …" aria-label="IBAN"></td><td style="min-width:110px"><input data-p="intervenants.${i}.bic" value="${esc(it.bic)}" placeholder="BIC" aria-label="BIC"></td>
 <td>${T?'—':`<label class="row" style="gap:6px;white-space:nowrap"><input type="checkbox" data-p="intervenants.${i}.autoliq" data-re="1" ${it.autoliq?'checked':''}> Autoliq.</label>`}</td>
 <td style="white-space:nowrap"><button class="btn sm pri" data-a="piece" data-i="${i}" title="RIB, acte d'engagement${T?'':', DC4'} : PDF ou image">Lire ${T?'RIB / AE':'RIB / DC4'}</button> ${T?'':`<button class="btn sm del" data-a="delI" data-i="${i}">Retirer</button>`}</td></tr>`}).join('')}
-</tbody></table></div><button class="btn sm" style="margin-top:10px" data-a="addI">+ Ajouter un sous-traitant</button>
+</tbody></table></div><button class="btn sm" style="margin-top:10px" data-a="addI">+ Ajouter un sous-traitant</button> <button class="btn sm" style="margin-top:10px" data-a="addI" data-t="cot">+ Ajouter un co-traitant (groupement)</button>
 <p class="hint" style="margin:10px 0 0">« Lire » accepte un PDF ou une photo/scan (RIB, acte d'engagement, DC4) : l'IBAN, le BIC, la banque et le montant sous-traité sont proposés, l'IBAN est contrôlé par sa clé. L'IBAN est conservé en texte : il n'est jamais tronqué.</p></div>
 ${(()=>{const bad=a.intervenants.filter(i=>i.iban&&!ibanValide(i.iban));return bad.length?`<div class="card"><span class="pill warn">IBAN invalide (clé de contrôle) : ${bad.map(i=>esc(i.nom||'?')).join(', ')}</span></div>`:''})()}`}
 
@@ -1713,7 +1842,7 @@ document.addEventListener('change',async e=>{const el=e.target;if(!el.dataset||!
 
 function vDecomptes(){const a=A(),P=a.prix,R=calc(a);const multi=a.intervenants.length>1;
  const cards=R.rows.map((o,n)=>{const d=o.d;
-  const idx=P.type==='revision'?`<p class="hint" style="margin:10px 0 6px">Facture ${deM(d.mois)} − ${num(P.decalage)} mois → index ${deM(o.moisIdx).replace(/^(d'|de )(.*)$/,'$1<b>$2</b>')}</p><div class="grid">${P.termes.map(k=>`<label class="f">${esc(k.nom)} (d−${num(P.decalage)})${NI(`decomptes.${n}.idx.${k.nom}`,d.idx&&d.idx[k.nom],{al:k.nom})}<span class="hint" style="margin:2px 0 0;font-weight:400">Mo ${esc(ml(P.mo))} : <b>${num(k.i0)?nbs(k.i0):'non renseigné'}</b></span></label>`).join('')}</div>${o.manque?'':`<p class="hint" style="margin:4px 0 0">Coefficient ${nb(o.C,6)} → variation ${o.x>=0?'+':''}${nb(o.x*100,1)} %</p>`}`:'';
+  const idx=P.type==='revision'?`<p class="hint" style="margin:10px 0 6px">Facture ${deM(d.mois)} − ${num(P.decalage)} mois → index ${deM(o.moisIdx).replace(/^(d'|de )(.*)$/,'$1<b>$2</b>')}</p><div class="grid">${(()=>{const PD=prixDec(a,d);return (PD.avenant?`<p class="hint" style="grid-column:1/-1;margin:0">Formule de l’avenant n°${esc(PD.avenant)}${PD.depuis?' (à partir du décompte n°'+esc(PD.depuis)+')':' (depuis l’origine)'}</p>`:'')+PD.termes.map(k=>`<label class="f">${esc(k.nom)} (d−${num(P.decalage)})${NI(`decomptes.${n}.idx.${k.nom}`,d.idx&&d.idx[k.nom],{al:k.nom})}<span class="hint" style="margin:2px 0 0;font-weight:400">Mo ${esc(ml(PD.mo))} : <b>${num(k.i0)?nbs(k.i0):'non renseigné'}</b></span></label>`).join('')})()}</div>${o.manque?'':`<p class="hint" style="margin:4px 0 0">Coefficient ${nb(o.C,6)} → variation ${o.x>=0?'+':''}${nb(o.x*100,1)} %</p>`}`:'';
   return `<div class="card dec"><div class="dec-h"><b>Décompte n° ${esc(d.num)}${d.solde?' <span class="pill mg">Solde</span>':''}</b>
   <div class="row"><button class="btn sm pri" data-a="pdf" data-i="${n}">Importer la situation PDF</button><button class="btn sm" data-a="viser" data-i="${n}" title="Tamponner et signer chaque page de la situation de l'entreprise">Viser la situation PDF</button><button class="btn sm" data-a="voir" data-i="${n}">Certificats</button><button class="btn sm" data-a="chorus" data-i="${n}" title="Situation visée + révision + certificat en un seul PDF nommé pour Chorus Pro">Export Chorus Pro</button>${d.fige?'':`<button class="btn sm" data-a="fige" data-i="${n}" title="À faire une fois le certificat signé : les montants ne bougeront plus">Figer (certifié)</button>`}<button class="btn sm del" data-a="delD" data-i="${n}">Supprimer</button></div></div>
   <div class="grid">
@@ -1753,10 +1882,10 @@ function vDecomptes(){const a=A(),P=a.prix,R=calc(a);const multi=a.intervenants.
 
 /* ---------- contrôle de situation ---------- */
 const CTRL_FILES={};
-const TYPES_REF=['Marché (DE / BPU)','Avenant','Prix nouveaux / OS','Projet de DGD','Autre'];
+const TYPES_REF=['Marché (DE / BPU)','BPU (prix de référence)','Avenant','Prix nouveaux / OS','Projet de DGD','Autre'];
 function refsDe(a){if(a.ref&&!a.refs){a.refs=[{...a.ref,type:'Marché (DE / BPU)'}];delete a.ref}return a.refs||(a.refs=[])}
 function refA(a){const r=refsDe(a);return r.length?combinerReferences(r):null}
-const typeRef=(a,f)=>/avenant/i.test(f)?'Avenant':/dgd/i.test(f)?'Projet de DGD':/\bpn|prix nouv|sup|\bos\b/i.test(f)?'Prix nouveaux / OS':refsDe(a).length?'Autre':'Marché (DE / BPU)';
+const typeRef=(a,f)=>/bpu|bordereau/i.test(f)?'BPU (prix de référence)':/avenant/i.test(f)?'Avenant':/dgd/i.test(f)?'Projet de DGD':/\bpn|prix nouv|sup|\bos\b/i.test(f)?'Prix nouveaux / OS':refsDe(a).length?'Autre':'Marché (DE / BPU)';
 function ctrlCtx(){const a=A();if(S.cN==null||S.cN>=a.decomptes.length)S.cN=Math.max(0,a.decomptes.length-1);const d=a.decomptes[S.cN];
  if(!S.cI||!a.intervenants.some(i=>i.id===S.cI))S.cI=a.intervenants[0].id;const it=a.intervenants.find(i=>i.id===S.cI);
  const C=d&&d.ctrl&&d.ctrl[it.id];const R=calc(a);const o=R.rows[S.cN];
@@ -1773,7 +1902,7 @@ function vCtrl(){const {a,d,it,C,o,res}=ctrlCtx();if(!d)return '<h2>Contrôle de
   <label class="f">Entreprise<select id="cI">${a.intervenants.map(x=>`<option value="${x.id}"${x.id===it.id?' selected':''}>${esc(x.nom||'?')}</option>`).join('')}</select></label></div></div>
  <div class="card"><div class="row" style="justify-content:space-between"><div><b>Pièces de référence</b> ${ref&&ref.n?`<span class="pill ok">${ref.n} prix au total</span>`:'<span class="pill">aucune : seuls les calculs seront contrôlés</span>'}</div>
   <label class="btn sm pri" style="display:inline-flex;align-items:center">Ajouter une pièce (.xlsx / PDF)<input type="file" id="fRef" accept=".xlsx,.pdf" hidden></label></div>
-  ${refs.length?`<p class="hint" style="margin:8px 0">Pour chaque prix, la pièce la plus basse de la liste l'emporte : le marché en premier, puis les avenants et prix nouveaux, puis le projet de DGD.</p><div class="scroll"><table class="t"><thead><tr><th></th><th>Pièce</th><th>Fichier</th><th class="r">Prix</th><th></th></tr></thead><tbody>
+  ${refs.length?`<p class="hint" style="margin:8px 0">Pour chaque prix, la pièce la plus basse de la liste l'emporte : le marché en premier (le <b>BPU prime sur le DE</b> pour les prix unitaires, le DE donne les quantités), puis les avenants et prix nouveaux, puis le projet de DGD.</p>${ref&&ref.ecartsBPU&&ref.ecartsBPU.length?`<details style="margin:6px 0"><summary><span class="pill warn">${ref.ecartsBPU.length} prix différent${ref.ecartsBPU.length>1?'s':''} entre le DE et le BPU : le BPU est retenu</span></summary><table class="t"><thead><tr><th>N°</th><th>Désignation</th><th class="r">DE</th><th class="r">BPU</th></tr></thead><tbody>${ref.ecartsBPU.map(x=>`<tr><td>${esc(x.code)}</td><td>${esc((x.des||'').slice(0,60))}</td><td class="r">${nb(x.de)}</td><td class="r"><b>${nb(x.bpu)}</b></td></tr>`).join('')}</tbody></table></details>`:''}<div class="scroll"><table class="t"><thead><tr><th></th><th>Pièce</th><th>Fichier</th><th class="r">Prix</th><th></th></tr></thead><tbody>
   ${refs.map((r,k)=>`<tr><td><input type="checkbox" data-refon="${k}" ${r.actif!==false?'checked':''} aria-label="Utiliser"></td><td style="min-width:170px"><select data-reftype="${k}">${TYPES_REF.map(x=>`<option${r.type===x?' selected':''}>${x}</option>`).join('')}</select></td>
    <td>${esc(r.fichier)}${r.feuilles?` <span class="hint">(${esc(r.feuilles.join(', '))})</span>`:''}</td><td class="r">${r.n}</td>
    <td style="white-space:nowrap"><button class="btn sm" data-a="refUp" data-i="${k}" ${k?'':'disabled'} title="Monter">↑</button> <button class="btn sm" data-a="refDown" data-i="${k}" ${k<refs.length-1?'':'disabled'} title="Descendre">↓</button> <button class="btn sm del" data-a="refDel" data-i="${k}">Retirer</button></td></tr>`).join('')}</tbody></table></div>`:''}</div></div>
@@ -1860,7 +1989,7 @@ async function remplirMarche(files){const a=A();const pieces=[];
   try{pieces.push({nom:f.name,txt:await lireFichierTexte(f,m=>{const b=$('#ov .body');if(b)b.innerHTML=`<p>${k+1}/${files.length} — ${esc(f.name)} : ${esc(typeof m==='string'?m:'reconnaissance du texte…')}</p>`})})}catch(x){toast(f.name+' : '+(x.message||x))}}
  const P=lirePiecesMarche(pieces,{lot:a.lot});const tit=a.intervenants.find(i=>i.type==='titulaire');
  const L=[['tranches','Tranches',()=>trDe(a).length?texteTranches(a):'',v=>v.map(t=>`${t.nom} ${eur(t.montant)}${t.delai?' ('+t.delai+')':''}`).join(' ; ')],['typeMarche','Nature',()=>a.typeMarche,v=>v==='bc'?'Accord-cadre à bons de commande':'Marché'],['objetAC','Objet de l’accord-cadre',()=>a.objetAC],['maxPeriode','Montant maximum HT de la période',()=>a.maxPeriode,v=>eur(v)],['refAC','Référence de l’accord-cadre',()=>a.refAC],['numBC','Bon de commande n°',()=>a.numBC],['dateBC','Bon de commande du',()=>a.dateBC,v=>dcourt(v)],['lot','Lot',()=>a.lot],['moa',"Maître d'ouvrage",()=>a.moa],['dept','Département',()=>a.dept],['chantier','Objet du chantier',()=>a.chantier],['montantMarche','Montant du marché HT',()=>a.montantMarche,v=>eur(v)],
-  ['titulaire','Titulaire',()=>tit.nom],['iban','IBAN du titulaire',()=>tit.iban],['bic','BIC du titulaire',()=>tit.bic],['dateNotif','Notifié le',()=>a.dateNotif,v=>dcourt(v)],
+  ['titulaire','Titulaire',()=>tit.nom],['repartition','Répartition entre les membres du groupement (un compte par entreprise)',()=>a.intervenants.some(i=>i.type==='cot')?[{nom:tit.nom,ht:null},...a.intervenants.filter(i=>i.type==='cot').map(i=>({nom:i.nom,ht:num(i.montant)}))]:'',v=>Array.isArray(v)?v.map((x,k)=>`${k?'co-traitant ':'mandataire '}${x.nom}${x.ht!=null?' '+eur(x.ht):''}`).join(' ; '):String(v)],['comptes','Comptes bancaires de chaque entreprise',()=>a.intervenants.filter(i=>i.iban).map(i=>i.nom+' '+i.iban).join(' ; '),v=>Array.isArray(v)?v.map(c=>`${c.nom} : ${c.iban}${c.sur?'':' (lecture corrigée, à vérifier)'}`).join(' ; '):String(v)],['iban','IBAN du titulaire',()=>tit.iban],['bic','BIC du titulaire',()=>tit.bic],['dateNotif','Notifié le',()=>a.dateNotif,v=>dcourt(v)],
   ['mo','Mois zéro (Mo)',()=>a.prix.mo,v=>ml(v)],['rg','Retenue de garantie (%)',()=>a.rg],['avDeb','Début résorption avance (%)',()=>a.avDeb],['avFin','Fin résorption avance (%)',()=>a.avFin],['delai','Délai de paiement (jours)',()=>a.delai],['penJour','Pénalité de retard (€ / jour calendaire)',()=>a.penJour,v=>eur(v)],['penFrac','Pénalité de retard (1/… du montant du marché)',()=>(a.pen||{}).fraction,v=>'1/'+v]];
  if(P.avanceDemandee&&P.avTaux&&P.montantMarche)P.avance={v:r2(P.montantMarche.v*P.avTaux.v/100),src:P.avanceDemandee.src,detail:`avance demandée : ${nbs(P.avTaux.v)} % du montant`};
  else if(P.avanceDemandee&&P.avanceDemandee.v===false)P.avance={v:0,src:P.avanceDemandee.src,detail:"l'entreprise refuse l'avance"};
@@ -1879,7 +2008,10 @@ async function remplirMarche(files){const a=A();const pieces=[];
  if($('#pmOk'))$('#pmOk').onclick=()=>{const on=new Set([...ov.querySelectorAll('[data-pm]:checked')].map(x=>x.dataset.pm));const g=k=>P[k]&&P[k].v;
   if(on.has('tranches')){const old=trDe(a);a.tranches=g('tranches').map(t=>{const o=old.find(x=>x.k===t.k);return {id:o?o.id:uid(),k:t.k,nom:t.nom,montant:t.montant,delai:t.delai||(o&&o.delai)||'',affermie:o?o.affermie:false}});syncTranches(a)}
   if(on.has('typeMarche'))a.typeMarche=g('typeMarche');['refAC','numBC','dateBC','objetAC','maxPeriode'].forEach(k=>{if(on.has(k))a[k]=g(k)});if(on.has('moa'))a.moa=g('moa');if(on.has('lot'))a.lot=g('lot');if(on.has('dept'))a.dept=g('dept');if(on.has('chantier'))a.chantier=g('chantier');if(on.has('montantMarche'))a.montantMarche=g('montantMarche');
-  if(on.has('titulaire'))tit.nom=g('titulaire');if(on.has('iban'))tit.iban=g('iban');if(on.has('bic'))tit.bic=g('bic');if(on.has('dateNotif'))a.dateNotif=g('dateNotif');
+  if(on.has('titulaire'))tit.nom=g('titulaire');
+  if(on.has('repartition')){const R=P.repartition.v;const nz=x=>normNom(x);const mand=R.find(x=>(P.titulaire&&P.titulaire.membres||[]).some(m=>nz(m).includes(nz(x.nom))||nz(x.nom).includes(nz(m)))&&R.indexOf(x)===0)||R[0];
+   if(/groupement/i.test(tit.nom||''))a.grpNom=tit.nom;tit.nom=mand.nom;tit.part=mand.ht;R.filter(x=>x!==mand).forEach(x=>{let c=a.intervenants.find(i=>i.type!=='titulaire'&&(nz(i.nom).includes(nz(x.nom))||nz(x.nom).includes(nz(i.nom))));if(!c){c={id:uid(),nom:x.nom,type:'cot',statut:'Accepté'};a.intervenants.push(c)}c.type='cot';c.montant=x.ht});a.grpPaiement='separe'}
+  if(on.has('comptes'))appliquerComptes(a,P.comptes.v);if(on.has('iban'))tit.iban=g('iban');if(on.has('bic'))tit.bic=g('bic');if(on.has('dateNotif'))a.dateNotif=g('dateNotif');
   if(on.has('mo'))a.prix.mo=g('mo');['rg','avDeb','avFin','delai','avance','penJour'].forEach(k=>{if(on.has(k))a[k]=g(k)});if(on.has('rg')&&P.rg.seuil){a.rgSeuil=P.rg.seuil;a.rgTaux=P.rg.v;a.rg=num(a.montantMarche)>P.rg.seuil?P.rg.v:0}if(on.has('penJour')&&P.penJour.article){a.pen=a.pen||{};a.pen.article=a.pen.article||P.penJour.article}if(on.has('penFrac')){a.pen=a.pen||{};a.pen.mode='fraction';a.pen.fraction=g('penFrac');if(P.penFrac.article)a.pen.article=a.pen.article||P.penFrac.article}
   if(on.has('formule')&&F.length){const x=F[F.length>1?+$('#pmLot').value:0];a.prix={...a.prix,annuelle:!!x.annuelle,type:x.type,fixe:x.fixe,decalage:x.decalage,termes:x.termes.map(k=>({nom:k.nom==='TP10a'?'TP10f':k.nom,coef:k.coef,i0:''})),idxDebut:a.prix.idxDebut||{}};if(x.lot&&(!a.lot||a.lot==='unique'))a.lot=x.lot.replace(/^Lot n°/,'')}
   if(a.nom==='Nouvelle affaire'&&a.chantier)a.nom=(a.moa?a.moa.replace(/^Commune de /i,'')+' – ':'')+a.chantier.slice(0,50);
@@ -1929,7 +2061,7 @@ function docCertI(a,R,n,id){const o=R.rows[n];if(!o)return '<p>Aucun décompte.<
  <div class="band" style="margin-top:2mm">OBJET DU MARCHÉ</div>
  ${a.typeMarche==='bc'?`<table class="hd"><tr><td style="width:48%;text-align:center;font-size:8pt"><b>${esc(a.objetAC||'ACCORD-CADRE MONO-ATTRIBUTAIRE DE TRAVAUX A BONS DE COMMANDE')}</b></td><td style="width:14%"><b>INTITULÉ :</b></td><td style="text-align:right"><b><u>${esc(a.chantier).replace(/\n/g,' ')}</u></b></td></tr></table>`:`<table class="hd"><tr><td style="width:14%;padding-left:6mm"><b>Lot</b></td><td style="width:12%"><b>${esc(a.lot||'unique')}</b></td><td style="width:14%"><b>INTITULÉ :</b></td><td style="text-align:right"><b><u>${esc(a.chantier).replace(/\n/g,' ')}</u></b></td></tr></table>`}
  <table class="bx">
-  ${it.type==='cot'?`<tr><td colspan="2">TITULAIRE DU LOT :</td><td colspan="4"><b>${esc(tit.nom||'')}</b></td></tr><tr><td colspan="2">Co-traitant :</td><td colspan="4"><b>${esc(it.nom)}</b></td></tr>`:`<tr><td colspan="2">${T?'TITULAIRE DU LOT :':'SOUS-TRAITANT (paiement direct) :'}</td><td colspan="4"><b>${esc(it.nom)}</b>${T?'':`<br><span style="font-size:7.5pt">Titulaire : ${esc(tit.nom||'')}</span>`}</td></tr>`}
+  ${it.type==='cot'||(T&&a.intervenants.some(x=>x.type==='cot'))?`<tr><td colspan="2">TITULAIRE DU LOT :</td><td colspan="4"><b>${esc(a.grpNom||tit.nom||'')}</b></td></tr><tr><td colspan="2">${it.type==='cot'?'Co-traitant':'Mandataire'} :</td><td colspan="4"><b>${esc(it.nom)}</b></td></tr>`:`<tr><td colspan="2">${T?'TITULAIRE DU LOT :':'SOUS-TRAITANT (paiement direct) :'}</td><td colspan="4"><b>${esc(it.nom)}</b>${T?'':`<br><span style="font-size:7.5pt">Titulaire : ${esc(tit.nom||'')}</span>`}</td></tr>`}
   ${a.typeMarche==='bc'?`<tr><td colspan="2">MARCHÉ N° : <b>${esc(bcInfo(a).ref)}</b></td><td>EN DATE DU :</td><td><b>${dc(a.dateMarche)}</b></td><td>NOTIFIÉ LE :</td><td><b>${dc(a.dateNotif)}</b></td></tr>${num(a.maxPeriode)&&T?`<tr><td colspan="5" style="text-align:right">Montant maximum H.T des travaux pour la période :</td><td class="v"><b>${eu(num(a.maxPeriode))}</b></td></tr>`:''}<tr><td colspan="2">Bon de commande N° <b>${esc(bcInfo(a).num)}</b> du <b>${dc(bcInfo(a).date)}</b></td><td colspan="3" style="text-align:right">${T?`Montant maximum H.T des travaux du BC n°${esc(bcInfo(a).num)} :`:''}</td><td class="v">${T?`<b>${eu(num(a.montantMarche))}</b>`:''}</td></tr>`:`<tr><td colspan="2">MARCHÉ N° : ${esc(a.numMarche||'')}</td><td>EN DATE DU :</td><td><b>${dc(a.dateMarche)}</b></td><td>NOTIFIÉ LE :</td><td><b>${dc(a.dateNotif)}</b></td></tr>`}
   ${(()=>{const L=(lab,v,b=1)=>`<tr><td colspan="3"></td><td colspan="2" style="text-align:right">${b?'<b>'+esc(lab)+'</b>':esc(lab)}</td><td class="v">${b?'<b>'+eu(v)+'</b>':eu(v)}</td></tr>`;
    if(T&&a.typeMarche==='bc')return '';
@@ -2023,9 +2155,9 @@ function fNum(P,vals,C){const inn=P.termes.map(k=>`${nbs(k.coef)} × ${nbs(vals[
 function mesurerMM(style,cls,parts){try{const box=document.createElement('div');box.className='sheet';box.style.cssText='position:absolute;left:-12000px;top:0;visibility:hidden;min-height:0;height:auto;box-shadow:none';
  box.innerHTML=style+`<div class="${cls}">${parts.map(h=>`<div style="display:flow-root">${h}</div>`).join('')}</div>`;document.body.appendChild(box);const c=box.querySelector('.'+cls);const mm=96/25.4;
  const r=[...c.children].map(e=>e.getBoundingClientRect().height/mm);box.remove();return r}catch(e){return parts.map(()=>0)}}
-function docRev(a,R,n,id){const P=a.prix;if(P.type!=='revision')return '<p>Ce marché n\'est pas en prix révisables (onglet Prix & formule).</p>';
+function docRev(a,R,n,id){let P=a.prix;if(P.type!=='revision')return '<p>Ce marché n\'est pas en prix révisables (onglet Prix & formule).</p>';
  const it1=id&&a.intervenants.length>1?a.intervenants.find(i=>i.id===id):null;const base=o=>it1?num(o.M&&o.M[it1.id]):o.Mtot,revB=o=>it1?r2(base(o)*o.x):r2(o.revMoisBrut);
- const rows=R.rows.slice(0,n+1).filter(o=>!it1||base(o)),T=P.termes,w=poidsT(P),dc=num(P.decalage),dl3='d-'+dc,multi=T.length>1;
+ const rows=R.rows.slice(0,n+1).filter(o=>!it1||base(o)),dc=num(P.decalage),dl3='d-'+dc;let T,w,multi;const useP=PP=>{P=PP;T=PP.termes;w=poidsT(PP);multi=T.length>1};useP(prixDec(a,{num:-1e9}));
  const mc=ym=>{if(!ym)return '—';const[y,m]=ym.split('-');return MOIS[+m-1].toLowerCase()+'-'+y.slice(2)};
  const nm=k=>esc(String(k.nom).replace(/^([A-Z]+)\s?(\d)/,multi?'$1 $2':'$1$2'));
  const fr=(h,b)=>`<span class="rvf"><span>${h}</span><span>${b}</span></span>`;
@@ -2038,8 +2170,9 @@ function docRev(a,R,n,id){const P=a.prix;if(P.type!=='revision')return '<p>Ce ma
  const blocs=[];let h=`<table class="rvt"><colgroup><col style="width:34mm"><col style="width:6mm"><col></colgroup>${lg('Mois Mo',`${mc(P.mo)}${multi?'<span style="display:inline-block;width:8mm"></span>'+T.map(k=>`<b>${nm(k)} o :</b> <b>${nbs(k.i0)}</b>`).join('<span style="display:inline-block;width:6mm"></span>'):''}`)}
  ${multi?'':lg(`<b>${nm(T[0]||{nom:''})} o</b>`,`<b>${nbs((T[0]||{}).i0)}</b>`)}
  ${lg('Formule de révision',fx(null),'rvx')}</table>`;blocs.push(h);
- rows.forEach(o=>{const d=o.d;const titre='Décompte n° '+esc(numSit(d));
-  blocs.push(`<table class="rvt"><colgroup><col style="width:34mm"><col style="width:6mm"><col></colgroup><tr class="rvs"><td colspan="3"></td></tr>${d.note?`<tr><td colspan="3" style="color:#c00;font-style:italic;font-weight:bold;padding-left:10mm">*${esc(d.note)}</td></tr>`:''}${lg(`<b>${titre}</b>`,`${mc(d.mois)}${multi?'':`<span style="display:inline-block;width:18mm"></span>${dl3} = <b>${mc(o.moisIdx)}</b>`}`)}
+ let avCour=P.avenant||'';rows.forEach(o=>{const d=o.d;const titre='Décompte n° '+esc(numSit(d));useP(prixDec(a,d));let chg='';
+  if((P.avenant||'')!==avCour){avCour=P.avenant||'';chg=`<tr class="rvs"><td colspan="3"></td></tr><tr><td colspan="3" style="font-weight:bold;font-style:italic;padding-left:10mm">${avCour?`Nouvelle formule de révision suivant l’avenant n°${esc(avCour)}`:'Formule de révision du marché'}</td></tr>${lg('Mois Mo',`${mc(P.mo)}<span style="display:inline-block;width:8mm"></span>${T.map(k=>`<b>${nm(k)} o :</b> <b>${nbs(k.i0)}</b>`).join('<span style="display:inline-block;width:6mm"></span>')}`)}${lg('Formule de révision',fx(null),'rvx')}`}
+  blocs.push(`<table class="rvt"><colgroup><col style="width:34mm"><col style="width:6mm"><col></colgroup>${chg}<tr class="rvs"><td colspan="3"></td></tr>${d.note?`<tr><td colspan="3" style="color:#c00;font-style:italic;font-weight:bold;padding-left:10mm">*${esc(d.note)}</td></tr>`:''}${lg(`<b>${titre}</b>`,`${mc(d.mois)}${multi?'':`<span style="display:inline-block;width:18mm"></span>${dl3} = <b>${mc(o.moisIdx)}</b>`}`)}
   ${multi?lg('Mois '+dl3,`<b>${mc(o.moisIdx)}</b><span style="display:inline-block;width:8mm"></span>${idxL(d.idx,dl3)}`):lg(`<b>${nm(T[0]||{nom:''})} ${dl3}</b>`,`<b>${nbs(d.idx&&d.idx[(T[0]||{}).nom])}</b>`)}
   ${o.manque?lg('Formule de révision','<i>indices manquants</i>'):lg('Formule de révision',`${fx(d.idx)}<span class="rvo">=</span>${nb(o.C,8)}<span class="rvo">soit</span>${pc(o.x)}`,'rvx')}
   ${o.manque?'':`<tr><td></td><td></td><td><table class="rvr"><tr><td><b>Révision du décompte :</b></td><td class="r">${nb(base(o))} €</td><td>x</td><td class="r">${pc(o.x)}</td><td>=</td><td class="r">${nb(revB(o))} €</td></tr></table></td></tr>`}
@@ -2146,7 +2279,9 @@ $('#app').addEventListener('change',async e=>{const el=e.target;
   try{const L=await pdfLignes(f);let lignes=L;if(L.map(l=>l.t).join('').replace(/\s/g,'').length<200){const t=await texteDe(f,m=>{const b=$('#ov .body');if(b)b.innerHTML='<p>'+esc(typeof m==='string'?m:'Reconnaissance du texte…')+'</p>'});lignes=t.split('\n').map(x=>({t:x,p:0}))}
    const sit=lireLignesSituation(lignes);d.ctrl=d.ctrl||{};d.ctrl[it.id]={fichier:f.name,date:today(),sit,exclus:[],ajout:''};CTRL_FILES[d.id+'|'+it.id]=f;closeModal();render();toast(sit.lignes.length+' lignes lues')}catch(x){modal('Lecture impossible',`<p>${esc(x.message||x)}</p>`)}return}
  if(el.id==='fRef'){const f=el.files[0];if(!f)return;const a=A();
-  try{if(/\.pdf$/i.test(f.name)){const t=await texteDe(f);const ref=lireReference(t.split('\n').map(l=>l.trim().split(/\s{2,}/)));if(!ref.n)throw new Error('Aucun prix reconnu dans ce PDF : utilise de préférence le fichier Excel.');refsDe(a).push({...ref,fichier:f.name,type:typeRef(a,f.name)});render();toast(ref.n+' prix chargés');return}
+  try{if(/\.pdf$/i.test(f.name)){const t=await texteDe(f);const art=lireBPU(t);if(art){const de=refA(a);const ref=bpuEnReference(art,de);refsDe(a).push({...ref,fichier:f.name,type:'BPU (prix de référence)'});render();
+    modal('BPU lu',`<p>${art.length} prix lus (prix en lettres, qui priment sur les chiffres), ${ref.n} rattachés aux n° de prix${de&&de.n?' du détail estimatif':''}.</p>${ref.nonRel.length?`<p class="hint">Non rattachés (n° illisible${de&&de.n?' et désignation sans équivalent dans le DE':' : charge d’abord le DE pour les rattacher par désignation'}) :</p><ul class="hint">${ref.nonRel.slice(0,12).map(x=>'<li>'+esc(x)+'</li>').join('')}${ref.nonRel.length>12?'<li>…</li>':''}</ul>`:''}${art.filter(x=>x.ecart).length?`<p><b>Prix en chiffres différents des prix en lettres</b> (les lettres sont retenues) :</p><ul class="hint">${art.filter(x=>x.ecart).map(x=>`<li>${esc(x.code||'?')} ${esc(x.des.slice(0,60))} : ${nb(x.puChiffres)} en chiffres / ${nb(x.puLettres)} en lettres</li>`).join('')}</ul>`:''}`);return}
+    const ref=lireReference(t.split('\n').map(l=>l.trim().split(/\s{2,}/)));if(!ref.n)throw new Error('Aucun prix reconnu dans ce PDF : utilise de préférence le fichier Excel.');refsDe(a).push({...ref,fichier:f.name,type:typeRef(a,f.name)});render();toast(ref.n+' prix chargés');return}
    const sh=await lireXlsx(await f.arrayBuffer());
    const ov=modal('Référence : '+esc(f.name),`<p class="hint">Choisis les feuilles à utiliser (par exemple la tranche concernée par la situation).</p>${sh.map((s,k)=>`<label class="pdfl" style="cursor:pointer"><input type="checkbox" data-sh="${k}" ${k===0?'checked':''}><span class="tx">${esc(s.nom)} — ${lireReference(s.rows).n} prix</span></label>`).join('')}`,'<button class="btn pri" id="refOk">Utiliser</button>');
    $('#refOk').onclick=()=>{const ks=[...ov.querySelectorAll('[data-sh]:checked')].map(x=>+x.dataset.sh);const rows=[].concat(...ks.map(k=>sh[k].rows.concat([['§']])));const ref=lireReference(rows);refsDe(a).push({...ref,fichier:f.name,type:typeRef(a,f.name),feuilles:ks.map(k=>sh[k].nom)});closeModal();render();toast(ref.n+' prix chargés')};
@@ -2190,7 +2325,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  if(act==='exportAll'){const d=today();download(`Sauvegarde Gestion marché travaux ELLIPSE ${d}.json`,JSON.stringify({ellipseSituations:1,sauvegarde:d,version:'25/11/2026',affaires:S.affaires.map(propre),lib:S.lib,insee:S.insee||{}},null,1),'application/json');toast(S.affaires.length+' affaire(s) sauvegardée(s)')}
  if(act==='addT'){a.prix.termes.push({nom:'TP',coef:'',i0:''});render()}
  if(act==='delT'){a.prix.termes.splice(i,1);render()}
- if(act==='addI'){a.intervenants.push({id:uid(),nom:'',type:'st',autoliq:true});render()}
+ if(act==='addI'){a.intervenants.push(b.dataset.t==='cot'?{id:uid(),nom:'',type:'cot',statut:'Accepté'}:{id:uid(),nom:'',type:'st',autoliq:true});render()}
  if(act==='delI'){a.intervenants.splice(i,1);render()}
  if(act==='repCert'){const d=a.decomptes[i];a.intervenants.forEach(it=>{const fb=d.fige&&d.fige.prim[it.id];if(fb)d.montants[it.id]=num(fb.base)});render();return}
  if(act==='moisFact'){const d=a.decomptes[i];const ma=moisAttendu(a,d);if(ma)d.mois=ma.m;render();return}
@@ -2200,6 +2335,10 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  if(act==='dgdSup'){const [iid,k]=b.dataset.k.split('|');if(k.startsWith('+:')){a.dgd.aj[iid]=(a.dgd.aj[iid]||[]).filter(x=>x.id!==k.slice(2));delete a.dgd.ov[b.dataset.k]}else{a.dgd.ov[b.dataset.k]={...(a.dgd.ov[b.dataset.k]||{}),suppr:true}}render();return}
  if(act==='dgdRet'){const o=a.dgd.ov[b.dataset.k];if(o)delete o.suppr;render();return}
  if(act==='resEnt'){const R=recs(a)[i];const E=entretienInfo(a);if(R&&E&&E.fin){R.reserves=R.reserves||[];R.reserves.push({texte:`Fin de la période d'entretien des végétaux (${E.mois/12===Math.round(E.mois/12)?E.mois/12+' an'+(E.mois>12?'s':''):E.mois+' mois'} après réception)`,lever:E.fin,photos:[]});if(R.prononcee!=='avec')R.prononcee='avec'}render();return}
+ if(act==='avFtAdd'){const f=a.avn[i].formule;f.termes=f.termes||[];f.termes.push({nom:'',coef:'',i0:''});render();return}
+ if(act==='avFtDel'){a.avn[i].formule.termes.splice(+b.dataset.k,1);render();return}
+ if(act==='neutAdd'){const o=a.os[+b.dataset.k];o.neut=o.neut||[];o.neut.push({du:'',au:'',motif:''});render();return}
+ if(act==='neutDel'){const [x,k]=b.dataset.k.split('|');a.os[+x].neut.splice(+k,1);render();return}
  if(act==='normCoef'){const w=poidsT(a.prix);a.prix.termes.forEach((k,i)=>k.coef=w[i]);render();return}
  if(act==='addD'){const l=a.decomptes[a.decomptes.length-1];a.decomptes.push({id:uid(),num:String(a.decomptes.length+1),mois:l?addMonths(l.mois,1):today().slice(0,7),date:today(),solde:false,idx:{},montants:{},penalites:''});render();scrollTo(0,document.body.scrollHeight)}
  if(act==='delD'){if(b.dataset.ok){a.decomptes.splice(i,1);render()}else{b.dataset.ok=1;b.textContent='Confirmer'}}
@@ -2240,7 +2379,7 @@ document.getElementById('fJson').addEventListener('change',async e=>{const f=e.t
  toast(liste.length>1?`${ajout} affaire(s) ajoutée(s), ${rempl} restaurée(s)`:(rempl?'Affaire restaurée':'Affaire ouverte'))}catch(x){toast("Ce fichier n'est pas une sauvegarde valide")}e.target.value=''});
 
 /* ================= OS, réception, levée des réserves, pénalités ================= */
-const OS_TYPES=[['demarrage','OS de démarrage'],['arret','OS d’arrêt'],['reprise','OS de reprise'],['arretReprise','OS d’arrêt et de reprise'],['prolongation','OS de prolongation de délai'],['divers','OS divers']];
+const OS_TYPES=[['demarrage','OS de démarrage'],['arret','OS d’arrêt'],['reprise','OS de reprise'],['arretReprise','OS d’arrêt et de reprise'],['prolongation','OS de prolongation de délai'],['neutralisation','OS de neutralisation (congés, intempéries, autre lot…)'],['divers','OS divers']];
 const dLettres=iso=>{if(!iso)return '';const [y,m,d]=iso.split('-').map(Number);const w=n=>enLettres(n).replace(/\s*euros?.*$/i,'').toLowerCase();return (d===1?'premier':w(d))+' '+MOIS[m-1]+' '+w(y)};
 const dmy=iso=>iso?iso.split('-').reverse().join('/'):'';
 function osDe(a){a.os=a.os||[];a.osOpt=a.osOpt||{artPrep:'VIII.1',representant:'',adresse:'',lieuEnt:'',visaTxt:'Visé par le Maire'};return a.os}
@@ -2290,7 +2429,7 @@ function destinataire(a){const O=a.osOpt||{},t=a.intervenants.find(i=>i.type==='
 function texteAuto(a,o){let t=texteOS(o,osEtape(a,o),{artPrep:(a.osOpt||{}).artPrep});const T=(o.aff||[]).map(id=>trDe(a).find(x=>x.id===id)).filter(Boolean);
  if(T.length){const del=o.affDelai!==false?T.map(x=>x.delai).filter(Boolean):[];const l=` - prendre note de l'affermissement de${T.length>1?'s':''} ${T.map(x=>(x.nom||'').toLowerCase()).join(' et ')} pour un montant de travaux de ${eur(r2(T.reduce((s,x)=>s+num(x.montant),0)))} HT${del.length?', et de la prolongation correspondante du délai d’exécution : '+del.join(' + '):''}.\nLe montant total des travaux affermis est porté à ${eur(r2(montantEngage(a)+num(a.avenants)))} HT${num(a.avenants)?' (avenants compris)':''}.`;
   const i=t.search(/\n(Délai d’exécution|\(date de fin)/);t=i>=0?t.slice(0,i)+'\n'+l+t.slice(i):t+'\n'+l}return t}
-function resumeOS(o){const p=[];if(o.prep)p.push('préparation '+dmy(o.prep));if(o.debut)p.push('démarrage '+dmy(o.debut)+' – délai '+texteDelai({m:num(o.delM),s:num(o.delS),j:num(o.delJ)}));if(o.arret)p.push('arrêt le '+dmy(o.arret)+' (soir)');if(o.reprise)p.push('reprise le '+dmy(o.reprise));
+function resumeOS(o){const p=[];if(o.prep)p.push('préparation '+dmy(o.prep));if(o.debut)p.push('démarrage '+dmy(o.debut)+' – délai '+texteDelai({m:num(o.delM),s:num(o.delS),j:num(o.delJ)}));if(o.arret)p.push('arrêt le '+dmy(o.arret)+' (soir)');if(o.reprise)p.push('reprise le '+dmy(o.reprise));(o.neut||[]).filter(x=>x.du&&x.au).forEach(x=>p.push('neutralisation du '+dmy(x.du)+' au '+dmy(x.au)+(x.motif?' ('+x.motif+')':'')));
  const pr=[];if(num(o.proM))pr.push(num(o.proM)+' mois');if(num(o.proS))pr.push(num(o.proS)+' sem.');if(num(o.proJ))pr.push(num(o.proJ)+' j ouvrés');if(o.congDu&&o.congAu)pr.push('congés '+dmy(o.congDu)+'→'+dmy(o.congAu));if(pr.length)p.push('prolongation '+pr.join(', '));
  return p.join(' · ')||(o.motif||'—')}
 const pron=R=>R.prononcee||'vierge';const presMoa=R=>R.moaPres||(R.moaNom?'rep':R._v2===false?'moa':'vierge');const presEnt=R=>R.ent||'vierge';
@@ -2414,6 +2553,7 @@ function modCorps(a,v,c){const o=[];const mods=v.mods||[];
  if(v.legal!==false&&c.ht)o.push(...avLegal(c).map(x=>x.replace('par les circonstances énumérées ci-dessus','par les circonstances exposées ci-dessus')));
  if(num(v.delN))o.push(wp(`Le délai d’exécution est ${num(v.delN)<0?'réduit':'augmenté'} de ${nbs(Math.abs(num(v.delN)))} ${DEL_U[v.delU||'jours']}${avFin(a,v)?', portant la date de fin des travaux au '+dl(avFin(a,v)):''}.`,{bf:80}));
  String(v.libre||'').split('\n').forEach(s=>{if(s.trim())o.push(/^\s*[-•]\s*/.test(s)?wpuce(s.replace(/^\s*[-•]\s*/,'')):wp(s))});
+ if(v.formule&&v.formule.on)o.push(avFormuleDocx(a,v,''));
  o.push(wp(v.fin||('Les autres clauses du marché'+(a.typeMarche==='bc'?' et du bon de commande n°'+(bcInfo(a).num||''):'')+' demeurent inchangées.'),{bf:120}));
  if(v.repart)o.push(avRepart(a,v));return o.join('')}
 
@@ -2425,7 +2565,7 @@ async function pdfLignesTol(file){const doc=await pdfOuvrir(file);const out=[];
  return out}
 async function docxLignes(f){const files=await dezipper(new Uint8Array(await f.arrayBuffer()));const x=files['word/document.xml'];if(!x)throw new Error('Document Word illisible');
  const doc=new DOMParser().parseFromString(new TextDecoder().decode(x),'application/xml');const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main';const out=[];
- const txt=n=>{let s='';n.getElementsByTagNameNS(W,'*');const walk=e=>{for(const c of e.childNodes){if(c.namespaceURI!==W){continue}if(c.localName==='t')s+=c.textContent;else if(c.localName==='tab')s+=' ';else if(c.localName==='br')s+=' ';else if(c.localName==='p'){walk(c);s+=' '}else if(c.localName!=='tbl')walk(c)}};walk(n);return s.replace(/\s+/g,' ').trim()};
+ const txt=n=>{let s='';n.getElementsByTagNameNS(W,'*');const MN='http://schemas.openxmlformats.org/officeDocument/2006/math';const walk=e=>{for(const c of e.childNodes){if(c.namespaceURI===MN){if(c.localName==='t')s+=c.textContent;else walk(c);continue}if(c.namespaceURI!==W){continue}if(c.localName==='t')s+=c.textContent;else if(c.localName==='tab')s+=' ';else if(c.localName==='br')s+=' ';else if(c.localName==='p'){walk(c);s+=' '}else if(c.localName!=='tbl')walk(c)}};walk(n);return s.replace(/\s+/g,' ').trim()};
  const body=doc.getElementsByTagNameNS(W,'body')[0];const parcours=e=>{for(const c of e.childNodes){if(c.namespaceURI!==W)continue;if(c.localName==='p'){const t=txt(c);if(t)out.push(t)}else if(c.localName==='tbl'){for(const tr of c.childNodes){if(tr.localName!=='tr')continue;const cells=[];for(const tc of tr.childNodes)if(tc.localName==='tc')cells.push(txt(tc));if(cells.some(Boolean))out.push(cells)}}else if(c.localName==='sdt'||c.localName==='sdtContent')parcours(c)}};parcours(body);return out}
 async function lignesFichier(f){const nm=f.name.toLowerCase();const buf=await f.arrayBuffer();const u8=new Uint8Array(buf);const ole=u8[0]===0xD0&&u8[1]===0xCF;
  if(/\.(xlsx|xlsm|xls)$/.test(nm)){const sh=ole?lireXls(buf):await lireXlsx(buf);return sh.reduce((o,x)=>o.concat(x.rows),[])}
@@ -2458,13 +2598,27 @@ document.addEventListener('change',async e=>{const el=e.target;if(!el.dataset||!
 document.addEventListener('change',async e=>{const el=e.target;if(!el.dataset||!el.dataset.avimp)return;const f=el.files[0];el.value='';if(!f)return;const a=A(),av=avnDe(a);let v=av[+el.dataset.i];if(el.dataset.i==='new'){const n=av.reduce((m,x)=>Math.max(m,num(x.num)),0)+1;v={id:uid(),num:String(n),forme:'mods',mods:[],delU:'jours'};av.push(v)}
  modal('Lecture du fichier…','<p>Analyse en cours…</p>');try{const msg=el.dataset.avimp==='acc'?await importerAccostage(a,v,f):await importerDevis(a,v,f);closeModal();S.avOuvert=v.id;save();render();toast(msg)}catch(x){modal('Lecture impossible',`<p>${esc(x.message||x)}</p>`)}});
 
-async function importerAvenantExistant(a,f){const L=await lignesFichier(f);const r=lireAvenant(L);if(!r.texte&&r.ht==null&&r.htCumul==null)throw new Error('Aucun texte lisible : le document semble scanné. Utilise le Word ou le PDF d’origine.');
+/* RIB lus dans un AE ou un avenant : chaque compte est rattaché à l'entreprise dont le nom est à côté */
+function appliquerComptes(a,C){const out=[];const nz=x=>normNom(x);(C||[]).forEach(c=>{if(!c.nom)return;const k=nz(c.nom).split(' ').filter(w=>w.length>=3);
+ const it=a.intervenants.find(i=>{const n=nz(i.nom);return k.some(w=>n.includes(w))});if(!it){out.push(`${c.iban} (${c.nom}) : entreprise non trouvée parmi les intervenants`);return}
+ const avant=it.iban;it.iban=c.iban;if(c.bic&&!it.bic)it.bic=c.bic;out.push(`${it.nom} : ${c.iban}${c.bic?' – '+c.bic:''}${c.sur?'':' — lecture corrigée par la clé, à vérifier'+(c.autres&&c.autres.length?' (autre possibilité : '+c.autres.join(', ')+')':'')}${avant&&avant.replace(/\s/g,'')!==c.iban.replace(/\s/g,'')?' (remplace '+avant+')':''}`)});return out}
+function appliquerRepartition(a,R){const out=[];const nz=x=>normNom(x);(R||[]).forEach(x=>{const k=nz(x.nom).split(' ').filter(w=>w.length>=3);const it=a.intervenants.find(i=>{const n=nz(i.nom);return k.some(w=>n.includes(w))});
+ if(!it){out.push(`${x.nom} : ${eur(x.ht)} — entreprise non trouvée`);return}
+ const T=trDe(a);if(T.length&&enGroupement(a)){const t=x.tranche&&x.tranche!=='TF'?T.find(y=>!estFerme(y)&&new RegExp(x.tranche.slice(2)+'\\b').test(y.nom||''))||null:T.find(y=>estFerme(y));if(t){t.parts=t.parts||{};const av=num(t.parts[it.id]&&t.parts[it.id].m);t.parts[it.id]={...(t.parts[it.id]||{}),m:x.ht};out.push(`${it.nom} – ${t.nom} : ${eur(x.ht)}${av&&Math.abs(av-x.ht)>0.004?' (au lieu de '+eur(av)+')':''}`);return}}if(it.type==='titulaire'){it.part=x.ht;out.push(`${it.nom} (mandataire) : ${eur(x.ht)}`)}else{const av=num(it.montant);it.montant=x.ht;if(it.type!=='cot'&&a.intervenants.some(i=>i.type==='cot'))it.type='cot';out.push(`${it.nom} : ${eur(x.ht)}${av&&Math.abs(av-x.ht)>0.004?' (au lieu de '+eur(av)+')':''}`)}});return out}
+async function importerAvenantExistant(a,f){let L;try{L=await lignesFichier(f)}catch(e){if(!/scann/i.test(e.message||''))throw e;toast('Avenant scanné : reconnaissance du texte…');L=String(await texteDe(f,()=>{})).split('\n')}const r=lireAvenant(L);if(!r.texte&&r.ht==null&&r.htCumul==null)throw new Error('Aucun texte lisible : le document semble scanné. Utilise le Word ou le PDF d’origine.');
  const av=avnDe(a);let n=r.num||String(av.reduce((m,x)=>Math.max(m,num(x.num)),0)+1);const prev=r2(av.filter(x=>num(x.num)<num(n)).reduce((s,x)=>s+avHT(x),0));
  let ht=r.ht!=null?r.ht:r.htCumul!=null?r2(r.htCumul-prev):0;const ex=av.find(x=>String(x.num)===String(n));
  if(ex&&!confirm(`L’avenant n°${n} existe déjà dans l’affaire. Le remplacer par le document importé ?`))return null;
  const v={id:ex?ex.id:uid(),num:n,forme:'articles',lignes:[],htLibre:ht,remise:'',delN:r.delN||'',delU:r.delU||'jours',dateMoa:r.date||'',objet:r.objet?r.objet.charAt(0).toUpperCase()+r.objet.slice(1):'',contexte:'',art1:'',libre:'',importe:{fichier:f.name,le:today(),exe10:r.exe10,ini:r.ini,nouv:r.nouv,pct:r.pct,sources:r.sources},texteImporte:r.texte};
+ {const FR=lireFormules(L.map(l=>Array.isArray(l)?l.filter(x=>x!==''&&x!=null).join(' '):String(l)).join('\n'));const fo=FR.formules.find(x=>x.type==='revision')||FR.formules[0];
+  if(fo&&/formule|r[ée]vision|variation des prix/i.test(r.texte||'')){const P=a.prix||{};const art=((r.texte||'').match(/article\s+[IVXL\d.]+\s*[-–]?\s*[^:\n]{0,80}/i)||[''])[0].replace(/\s+/g,' ').trim();
+   v.formule={on:true,article:art||'Modalités de variation des prix du CCAP',motif:'',fixe:fo.fixe,mo:P.mo||'',depuis:'origine',termes:fo.termes.map(t=>({nom:t.nom,coef:t.coef,i0:((P.termes||[]).find(x=>x.nom===t.nom)||{}).i0||''}))};v._formuleLue=1}}
  if(ex)av[av.indexOf(ex)]=v;else av.push(v);av.sort((x,y)=>num(x.num)-num(y.num));
  const ini=a.exe&&num(a.exe.ini)?num(a.exe.ini):montantInitial(a);const al=[];
+ {const txt=L.map(l=>Array.isArray(l)?l.filter(x=>x!==''&&x!=null).join(' '):String(l)).join('\n');const R=lireRepartitionTexte(txt);const C=lireComptes(txt,[...a.intervenants.map(i=>i.nom),...R.map(x=>x.nom)]).filter(c=>c.nom);
+  if(R.length){const r=appliquerRepartition(a,R);al.push('Répartition des règlements reprise : '+r.join(' ; '))}if(C.length){const r=appliquerComptes(a,C);al.push('Comptes bancaires repris : '+r.join(' ; '))}
+  const sansRib=a.intervenants.filter(i=>(i.type==='titulaire'||i.type==='cot')&&!i.iban);if((R.length||C.length)&&sansRib.length)al.push('RIB non lisible pour : '+sansRib.map(i=>i.nom).join(', ')+' — à saisir ou à lire depuis le RIB (onglet Titulaire & sous-traitants).')}
+ if(v._formuleLue){delete v._formuleLue;al.push(`Nouvelle formule de révision lue : ${fTxt({...a.prix,fixe:num(v.formule.fixe),termes:v.formule.termes})} — appliquée depuis l’origine du marché (modifiable dans l’avenant). Vérifie le mois Mo et les index de base.`)}
  if(r.ini!=null&&ini&&Math.abs(r.ini-ini)>1)al.push(`Le document indique un montant initial de ${eur(r.ini)} H.T. alors que l’affaire retient ${eur(ini)} : vérifie l’onglet Marché ou le « montant initial retenu » des mentions EXE10.`);
  if(r.ht==null&&r.htCumul!=null&&prev)al.push(`Montant déduit de l’article « variation » : nouveau montant ${eur(r.nouv)} − initial ${eur(r.ini)} − avenants précédents ${eur(prev)}.`);
  if(r.ht==null&&r.htCumul==null)al.push('Aucun montant trouvé : avenant enregistré sans incidence financière.');
@@ -2481,6 +2635,19 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-a^="mod"]'
  else if(b.dataset.a==='modLadd')(m[b.dataset.t]=m[b.dataset.t]||[]).push({});
  else m[b.dataset.t].splice(+b.dataset.j,1);S.avOuvert=v.id;save();render()});
 
+/* paragraphes Word : modification de la formule de révision */
+function avFormuleDocx(a,v,numero,sansTitre){const f=v.formule;if(!f||!f.on||!(f.termes||[]).some(t=>t.nom))return '';const o=[];const T=f.termes.filter(t=>t.nom);const P={...a.prix,fixe:num(f.fixe),termes:T};const w=poidsT(P);const dc=num(a.prix.decalage)||3;
+ if(!sansTitre)o.push(wp([[`${numero?numero+' ':''}Modification : ${f.article||'article relatif aux modalités de variation des prix du CCAP'} :`,{b:1,u:1}]],{bf:200,af:100,keep:1}));
+ o.push(wp(f.motif||'La formule de révision du CCAP est remplacée par :',{af:80}));
+ o.push(wp('Les prix du marché sont révisables mensuellement suivant les modalités suivantes :',{ind:360}));
+ o.push(wp(`Les prix du marché sont réputés établis sur la base des conditions économiques du mois Mo${f.mo?' ('+ml(f.mo)+')':''}.`,{ind:360}));
+ o.push(wp('La révision, en hausse comme en baisse, est effectuée par application au prix du marché d’un coefficient C donné par la formule suivante :',{ind:360,af:60}));
+ const corps=T.map((t,k)=>`${T.length>1?nbs(w[k])+' × ':''}${t.nom}(d-${dc}) / ${t.nom}(o)`).join(' + ');
+ o.push(wp([[`C = ${nbs(num(f.fixe))} + ${nbs(+(1-num(f.fixe)).toFixed(4))} × ${T.length>1?'[ '+corps+' ]':'( '+corps+' )'}`,{b:1}]],{jc:'center',bf:80,af:80}));
+ o.push(wp(`dans laquelle ${T.map(t=>t.nom).join(', ')} (o) = valeur de l’index au mois Mo${T.some(t=>num(t.i0))?' ('+T.map(t=>`${t.nom} o = ${nbs(num(t.i0))}`).join(' ; ')+')':''} et (d-${dc}) = valeur de l’index au mois d de réalisation des travaux moins ${dc} mois.`,{ind:360}));
+ o.push(wp('Le résultat est arrêté au millième supérieur.',{ind:360}));
+ o.push(wp(f.depuis==='decompte'?`La présente modification s’applique à compter du décompte n°${f.dec}.`:'La présente modification s’applique depuis l’origine du marché ; les révisions déjà payées sont régularisées sur le prochain décompte.',{ind:360,af:120}));
+ return o.join('')}
 function avCorps(a,v,c){if(v.forme==='mods')return modCorps(a,v,c);const o=[];let n=0;const art=t=>{n++;o.push(wp([[`ARTICLE ${n===1?'1er':n} – ${t} :`,{b:1,u:1}]],{bf:200,keep:1,ind:360}))};const fin=v.lignes&&v.lignes.some(l=>l.des||num(l.q)||num(l.pu))||c.ht;
  if(v.objet)o.push(wp([[v.objet,{b:1,u:1}]],{bf:120,af:120}));
  const ctx=(v.contexte||'').split('\n').map(s=>s.replace(/^\s*[-•]\s*/,'').trim()).filter(Boolean);
@@ -2496,6 +2663,7 @@ function avCorps(a,v,c){if(v.forme==='mods')return modCorps(a,v,c);const o=[];le
   o.push(wp([[(c.prev?'4':'3')+') La masse initiale du marché est ainsi '+(c.ht<0?'diminuée':'augmentée')+' d’environ '],[pcFr(Math.abs(c.pct)),{b:1}],[c.prev?' par le présent avenant, soit '+pcFr(c.pctCum)+' au total depuis l’origine du marché.':'.']],{ind:360}));
   o.push(wp('Ainsi conformément aux articles L.2194-1 1° à 6°, L.2194-3 et R.2194-1 à R.2194-9 du code de la commande publique, ce montant ne dépasse pas 50 % du montant initial du marché de travaux et ne constitue pas une modification substantielle du marché.',{bf:80}))}
  const lib=(v.libre||'').split('\n');if(lib.some(s=>s.trim())){if(fin)art(v.libreTitre||'Autres modifications');lib.forEach(s=>{if(/^\s*[-•]\s*/.test(s))o.push(wpuce(s.replace(/^\s*[-•]\s*/,'')));else o.push(wp(s,{ind:fin?360:0}))})}
+ if(v.formule&&v.formule.on){if(fin){art('Modification de la formule de révision des prix');o.push(avFormuleDocx(a,v,'',true))}else o.push(avFormuleDocx(a,v,'',!!(v.objet&&/variation des prix|r[ée]vision/i.test(v.objet))))}
  if(fin||num(v.delN)){art('Conditions générales');let k=0;if(num(v.delN))o.push(wp(`${++k}) Le délai d’exécution est ${num(v.delN)<0?'réduit':'augmenté'} de ${nbs(Math.abs(num(v.delN)))} ${DEL_U[v.delU||'jours']}${avFin(a,v)?', portant la date de fin des travaux au '+dl(avFin(a,v)):''}.`,{ind:360}));
   o.push(wp(`${++k}) Pour ce qui n’est pas contraire aux dispositions de la présente modification du marché, le titulaire du marché reste soumis aux charges, clauses et conditions du marché initial.`,{ind:360}))}
  if(v.repart)o.push(avRepart(a,v));
@@ -2512,6 +2680,17 @@ async function exporterAvenant(a,v){avnDe(a);const ex=exeAuto(a);const E=k=>a.ex
  let f=dec.decode(files['word/footer1.xml']);const rf=a.typeMarche==='bc'?'BC n°'+(bcInfo(a).num||'')+' – '+(a.chantier||''):String(E('C')).split('\n')[0];f=f.replace('§REF§',xe(rf.length>50?rf.slice(0,48).replace(/\s+\S*$/,'')+'…':rf));files['word/footer1.xml']=f;
  const nom=`${codeChantier(a)?codeChantier(a)+' - ':''}Avenant n°${v.num||''} EXE10${a.lot&&!/unique/i.test(a.lot)?' - '+a.lot:''}.docx`.replace(/[\\/:*?"<>|]/g,'-');
  download(nom,zipper(files),'application/vnd.openxmlformats-officedocument.wordprocessingml.document')}
+/* avenant modifiant la formule de révision */
+function avFormuleUI(a,v,i){const f=v.formule=v.formule||{};const p=k=>`avn.${i}.formule.${k}`;
+ if(f.on&&!(f.termes||[]).length){const P=a.prix||{};f.termes=(P.termes||[]).map(t=>({nom:t.nom,coef:t.coef,i0:t.i0}));if(f.fixe==null||f.fixe==='')f.fixe=P.fixe;f.mo=f.mo||P.mo;f.depuis=f.depuis||'origine';f.article=f.article||'Modalités de variation des prix du CCAP'}
+ const box=`<label class="row" style="gap:6px;margin:10px 0 4px"><input type="checkbox" data-p="${p('on')}" data-re="1"${f.on?' checked':''}> <b>Cet avenant modifie la formule de révision des prix</b></label>`;
+ if(!f.on)return box;
+ const T=f.termes||[];const sc=T.reduce((x,t)=>x+num(t.coef),0);
+ return box+`<div style="border:1px solid var(--ln,#ddd);border-radius:8px;padding:8px 10px;margin-bottom:8px"><div class="grid">${F('Article modifié',p('article'),{ph:'article VII.3 – Modalités de variation des prix du CCAP'})}${F('Motif',p('motif'),{ph:'La formule de révision du CCAP présentant une erreur de syntaxe, la mention de celle-ci est remplacée par :'})}
+ ${F('Partie fixe',p('fixe'),{n:1,re:1})}${F('Mois Mo',p('mo'),{type:'month',re:1})}${F('La nouvelle formule s’applique',p('depuis'),{sel:[['origine','depuis l’origine du marché (régularisation des décomptes déjà payés)'],['decompte','à partir d’un décompte']]})}${f.depuis==='decompte'?F('À partir du décompte n°',p('dec'),{n:1,re:1}):''}</div>
+ <table class="t" style="max-width:560px;margin:6px 0"><thead><tr><th>Index</th><th class="n">Coefficient</th><th class="n">Valeur au mois Mo</th><th></th></tr></thead><tbody>${T.map((t,k)=>`<tr><td><input data-p="${p('termes.'+k+'.nom')}" data-re="1" value="${esc(t.nom||'')}" style="width:90px"></td><td>${NI(p('termes.'+k+'.coef'),t.coef,{al:'coefficient'})}</td><td>${NI(p('termes.'+k+'.i0'),t.i0,{al:'index Mo'})}</td><td><button class="btn sm del" data-a="avFtDel" data-i="${i}" data-k="${k}">×</button></td></tr>`).join('')}</tbody></table>
+ <p class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" data-a="avFtAdd" data-i="${i}">+ Index</button><span class="hint" style="margin:0">C = ${esc(fTxt({...a.prix,fixe:num(f.fixe),termes:T.filter(t=>t.nom)}))}${T.length&&Math.abs(sc-1)>0.005&&Math.abs(sc-(1-num(f.fixe)))>0.005?' — somme des coefficients '+nb(sc,3):''}</span></p>
+ <p class="hint">${f.depuis==='decompte'?`Les décomptes à partir du n°${esc(f.dec||'…')} sont révisés avec cette formule ; les précédents gardent celle du marché.`:'Tous les décomptes sont recalculés avec cette formule ; l’écart avec la révision déjà payée est régularisé sur le prochain certificat.'} Les index INSEE de la nouvelle formule sont recherchés automatiquement.</p></div>`}
 function vAvenants(){const a=A();const av=avnDe(a);const ex=exeAuto(a);['A','B','C','notif','duree'].forEach(k=>{if(a.exe[k]==null)a.exe[k]=ex[k]});
  if(av.length)a.avenants=r2(av.reduce((s,v)=>s+avHT(v),0));const M=avMembres(a);const ini=montantInitial(a);
  const ent=`<div class="card"><h2>Formulaire EXE10 – mentions reprises sur chaque avenant</h2><p class="hint">Préremplies depuis le marché ; modifiables. Montant initial ${eur(ini)} H.T. (onglet Marché), TVA ${nbs(a.tva===''||a.tva==null?20:num(a.tva))} %.</p><div class="grid">
@@ -2525,7 +2704,7 @@ function vAvenants(){const a=A();const av=avnDe(a);const ex=exeAuto(a);['A','B',
   <div class="grid">${F('N° de l’avenant',p('num'))}${F('Date de signature du pouvoir adjudicateur (laisser vide si inconnue)',p('dateMoa'),{type:'date'})}
   ${F('Rédaction de la partie D',p('forme'),{sel:[['articles','Contexte + articles 1 à 4 (travaux supplémentaires)'],['mods','Modifications successives (n°1, n°2…) avec tableaux']]})}</div>${v.forme!=='mods'?`<p class="row" style="gap:8px;flex-wrap:wrap;margin:6px 0"><span class="hint" style="margin:0">Remplir automatiquement :</span><label class="btn sm">Importer un accostage (PDF, Excel, Word)<input type="file" accept=".pdf,.xls,.xlsx,.xlsm,.doc,.docx" data-avimp="acc" data-i="${i}" hidden></label><label class="btn sm">Importer un devis (PDF, Excel, Word)<input type="file" accept=".pdf,.xls,.xlsx,.xlsm,.doc,.docx" data-avimp="dev" data-i="${i}" hidden></label></p>`:''}
   ${v.forme==='mods'?`${(v.mods=v.mods||[]).map((m,k)=>modEditeur(i,m,k)).join('')}${v.mods.length>1?`<table class="t" style="max-width:620px;margin:6px 0 10px"><thead><tr><th>Récapitulatif</th><th class="n">€ HT</th></tr></thead><tbody>${v.mods.map((m,k)=>`<tr><td>${esc(m.titre||'Modification n°'+(k+1))}</td><td class="n">${nfs(modHT(m))}</td></tr>`).join('')}<tr><td><b>Total de l’avenant</b></td><td class="n"><b>${nfs(r2(v.mods.reduce((x,m)=>x+modHT(m),0)))}</b></td></tr></tbody></table>`:''}<p class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm pri" data-a="modAdd" data-i="${i}">+ Modification</button><label class="btn sm">Importer un accostage (PDF, Excel, Word)<input type="file" accept=".pdf,.xls,.xlsx,.xlsm,.doc,.docx" data-avimp="acc" data-i="${i}" hidden></label><label class="btn sm">Importer un devis (PDF, Excel, Word)<input type="file" accept=".pdf,.xls,.xlsx,.xlsm,.doc,.docx" data-avimp="dev" data-i="${i}" hidden></label></p>
-  <div class="grid">${F('Délai d’exécution : + / −',p('delN'),{n:1,re:1})}${F('Unité du délai',p('delU'),{sel:[['jours','jours calendaires'],['ouvres','jours ouvrés'],['semaines','semaines'],['mois','mois']]})}${num(v.delN)?F('Prolongation prise en compte à partir du (vide = date de signature, sinon après le dernier OS)',p('delEffet'),{type:'date',re:1})+`<p class="hint" style="align-self:end">${avFin(a,v)?'Nouvelle fin contractuelle : <b>'+dmy(avFin(a,v))+'</b> (reprise par les OS, la réception et les pénalités)':'Fin non calculable : pas d’OS de démarrage ou travaux arrêtés'}</p>`:''}${F('Texte complémentaire (« - » = puce)',p('libre'),{area:1,w2:1})}${F('Phrase de fin',p('fin'),{w2:1,ph:'Les autres clauses du marché demeurent inchangées.'})}</div>
+  ${avFormuleUI(a,v,i)}<div class="grid">${F('Délai d’exécution : + / −',p('delN'),{n:1,re:1})}${F('Unité du délai',p('delU'),{sel:[['jours','jours calendaires'],['ouvres','jours ouvrés'],['semaines','semaines'],['mois','mois']]})}${num(v.delN)?F('Prolongation prise en compte à partir du (vide = date de signature, sinon après le dernier OS)',p('delEffet'),{type:'date',re:1})+`<p class="hint" style="align-self:end">${avFin(a,v)?'Nouvelle fin contractuelle : <b>'+dmy(avFin(a,v))+'</b> (reprise par les OS, la réception et les pénalités)':'Fin non calculable : pas d’OS de démarrage ou travaux arrêtés'}</p>`:''}${F('Texte complémentaire (« - » = puce)',p('libre'),{area:1,w2:1})}${F('Phrase de fin',p('fin'),{w2:1,ph:'Les autres clauses du marché demeurent inchangées.'})}</div>
   <label class="row" style="gap:6px;margin:8px 0"><input type="checkbox" data-p="${p('legal')}" data-re="1"${v.legal!==false?' checked':''} data-bool="1"> Ajouter la justification réglementaire (code de la commande publique, seuils 15 % / 50 %)</label>`:`
   <div class="grid">${F('Intitulé de la modification (souligné en tête de la partie D)',p('objet'),{w2:1,ph:'Modification de l’article 2 PRIX de l’acte d’engagement'})}
   ${F('Phrase d’introduction du contexte',p('intro'),{area:1,w2:1,ph:'Après avoir débuté les travaux commandés et suite à l’apparition de besoins nouveaux, le maître d’ouvrage a souhaité ajouter aux prestations du marché :'})}
@@ -2536,7 +2715,7 @@ function vAvenants(){const a=A();const av=avnDe(a);const ex=exeAuto(a);['A','B',
   ${L.map((l,j)=>`<tr><td><input data-p="${p('lignes.'+j+'.chap')}" value="${esc(l.chap||'')}" style="width:110px" aria-label="Chapitre"></td><td><input data-p="${p('lignes.'+j+'.n')}" value="${esc(l.n||'')}" style="width:56px" aria-label="N° prix"></td><td><input data-p="${p('lignes.'+j+'.des')}" data-re="1" value="${esc(l.des||'')}" style="min-width:220px" aria-label="Désignation"></td><td>${NI(p('lignes.'+j+'.q'),l.q,{al:'Quantité'})}</td><td><input data-p="${p('lignes.'+j+'.u')}" value="${esc(l.u||'')}" style="width:50px" aria-label="Unité"></td><td>${NI(p('lignes.'+j+'.pu'),l.pu,{al:'Prix unitaire'})}</td><td class="n">${eur(avLigneHT(l))}</td>${M.length>1?`<td><select data-p="${p('lignes.'+j+'.m')}" data-re="1" aria-label="Membre">${M.map(it=>`<option value="${it.id}"${(l.m||M[0].id)===it.id?' selected':''}>${esc(it.nom||'?')}</option>`).join('')}</select></td>`:''}<td><button class="btn sm del" data-a="avLdel" data-i="${i}" data-j="${j}" aria-label="Supprimer la ligne">×</button></td></tr>`).join('')}
   </tbody></table></div><p><button class="btn sm" data-a="avLadd" data-i="${i}">+ Ligne</button></p>
   <div class="grid">${F('Remise commerciale (%)',p('remise'),{n:1,re:1})}${L.length?'':F('Montant H.T. de l’avenant sans détail (€)',p('htLibre'),{n:1,re:1})}${F('Titre du tableau',p('titreTab'),{ph:'AVENANT AU MARCHÉ POUR TRAVAUX SUPPLÉMENTAIRES'})}
-  ${F('Délai d’exécution : + / −',p('delN'),{n:1,re:1})}${F('Unité du délai',p('delU'),{sel:[['jours','jours calendaires'],['ouvres','jours ouvrés'],['semaines','semaines'],['mois','mois']]})}${num(v.delN)?F('Prolongation prise en compte à partir du (vide = date de signature, sinon après le dernier OS)',p('delEffet'),{type:'date',re:1})+`<p class="hint" style="align-self:end">${avFin(a,v)?'Nouvelle fin contractuelle : <b>'+dmy(avFin(a,v))+'</b> (reprise par les OS, la réception et les pénalités)':'Fin non calculable : pas d’OS de démarrage ou travaux arrêtés'}</p>`:''}
+  <div style="grid-column:1/-1">${avFormuleUI(a,v,i)}</div>${F('Délai d’exécution : + / −',p('delN'),{n:1,re:1})}${F('Unité du délai',p('delU'),{sel:[['jours','jours calendaires'],['ouvres','jours ouvrés'],['semaines','semaines'],['mois','mois']]})}${num(v.delN)?F('Prolongation prise en compte à partir du (vide = date de signature, sinon après le dernier OS)',p('delEffet'),{type:'date',re:1})+`<p class="hint" style="align-self:end">${avFin(a,v)?'Nouvelle fin contractuelle : <b>'+dmy(avFin(a,v))+'</b> (reprise par les OS, la réception et les pénalités)':'Fin non calculable : pas d’OS de démarrage ou travaux arrêtés'}</p>`:''}
   ${F('Autres modifications (texte libre ; « - » en début de ligne = puce)',p('libre'),{area:1,w2:1})}</div>`}
   ${M.length>1?`<label class="row" style="gap:6px;margin:8px 0"><input type="checkbox" data-p="${p('repart')}" data-re="1"${v.repart?' checked':''}> Ajouter le tableau de répartition entre les membres du groupement</label>`:''}
   <table class="t" style="max-width:520px;margin-top:8px"><tr><td>Montant de l’avenant</td><td class="n"><b>${eur(c.ht)}</b> H.T. · ${eur(c.ttc)} T.T.C.</td></tr><tr><td>Écart introduit</td><td class="n">${pcFr(c.pct)}${c.prev?' (cumul '+pcFr(c.pctCum)+')':''}</td></tr><tr><td>Nouveau montant du marché</td><td class="n">${eur(c.nouv)} H.T. · ${eur(c.nouvTTC)} T.T.C.</td></tr></table>${warn}
@@ -2620,7 +2799,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a="e
  save();render()});
 document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.e3id){if(d.open)S.e3Ouvert=d.dataset.e3id;else if(S.e3Ouvert===d.dataset.e3id)S.e3Ouvert=null}},true);
 
-function formOS(a,o){const i=a.os.indexOf(o),p=k=>'os.'+i+'.'+k;const t=o.type||'divers';const has=k=>({demarrage:['prep','debut','del'],arret:['arret','motif','pro'],reprise:['reprise','pro'],arretReprise:['arret','reprise','motif','pro'],prolongation:['pro','motif'],divers:['motif','pro','arret','reprise']})[t].includes(k);
+function formOS(a,o){const i=a.os.indexOf(o),p=k=>'os.'+i+'.'+k;const t=o.type||'divers';const has=k=>({demarrage:['prep','debut','del'],arret:['arret','motif','pro'],reprise:['reprise','pro'],arretReprise:['arret','reprise','motif','pro'],prolongation:['pro','motif','neut'],neutralisation:['neut'],divers:['motif','pro','arret','reprise','neut']})[t].includes(k);
  const auto=texteAuto(a,o);
  return `<div class="card" style="margin-top:12px;border-color:var(--mg)"><h3 style="margin-top:0">OS n° ${esc(o.num)} — ${esc((OS_TYPES.find(x=>x[0]===t)||['',''])[1])}</h3><div class="grid">
  ${F('N° d’ordre','os.'+i+'.num',{re:1})}${F('Date de l’OS','os.'+i+'.date',{type:'date',re:1})}${F('Nature','os.'+i+'.type',{sel:OS_TYPES})}
@@ -2630,6 +2809,8 @@ function formOS(a,o){const i=a.os.indexOf(o),p=k=>'os.'+i+'.'+k;const t=o.type||
  ${has('arret')?F('Arrêt des travaux le (soir)',p('arret'),{type:'date',re:1}):''}${has('reprise')?F('Reprise des travaux le (matin)',p('reprise'),{type:'date',re:1}):''}
  ${has('pro')?`<label class="f">Prolongation<span class="row" style="gap:6px">${NI(p('proM'),o.proM,{al:'mois',ph:'mois'})}${NI(p('proS'),o.proS,{al:'semaines',ph:'semaines'})}${NI(p('proJ'),o.proJ,{al:'jours ouvrés',ph:'j ouvrés'})}</span><span class="hint" style="margin:0">mois · semaines · jours ouvrés (intempéries)</span></label>
   <label class="f">Congés (prolongation)<span class="row" style="gap:6px"><input type="date" data-p="${p('congDu')}" data-re="1" value="${esc(o.congDu||'')}" aria-label="du"><input type="date" data-p="${p('congAu')}" data-re="1" value="${esc(o.congAu||'')}" aria-label="au"></span></label>`:''}
+ ${has('neut')?(()=>{const N=o.neut=o.neut||[];if(t==='neutralisation'&&!N.length)N.push({du:'',au:'',motif:''});const MOT=['les congés annuels de l’entreprise','les intempéries','l’intervention d’un autre lot','l’intervention d’une entreprise extérieure au marché'];
+  return `<div class="f" style="grid-column:1/-1"><span>Périodes neutralisées (ajoutées au délai, jours calendaires inclus)</span>${N.map((x,k)=>{const nj=x.du&&x.au&&x.au>=x.du?Math.round((new Date(x.au)-new Date(x.du))/864e5)+1:0;return `<div class="row" style="gap:6px;flex-wrap:wrap;margin:3px 0">du <input type="date" data-p="${p('neut.'+k+'.du')}" data-re="1" value="${esc(x.du||'')}" aria-label="du"> au <input type="date" data-p="${p('neut.'+k+'.au')}" data-re="1" value="${esc(x.au||'')}" aria-label="au"> pour <input list="motNeut" data-p="${p('neut.'+k+'.motif')}" data-re="1" value="${esc(x.motif||'')}" placeholder="motif" style="flex:1;min-width:220px"> <b>${nj?nj+' j':''}</b> <button class="btn sm del" data-a="neutDel" data-k="${i}|${k}">×</button></div>`}).join('')}<datalist id="motNeut">${MOT.map(m=>`<option value="${esc(m)}">`).join('')}</datalist><button class="btn sm" data-a="neutAdd" data-k="${i}" style="align-self:flex-start">+ Période</button></div>`})():''}
  ${has('motif')?F('Motif',p('motif'),{w2:1,re:1,ph:''}):''}
  ${F('Lieu de signature',p('lieu'),{ph:a.moeLieu})}<label class="row" style="gap:6px;min-height:40px"><input type="checkbox" data-p="${p('visaMoa')}" ${o.visaMoa!==false?'checked':''}> ${esc(a.osOpt.visaTxt||'Visé par le Maire')}</label>
  </div>
