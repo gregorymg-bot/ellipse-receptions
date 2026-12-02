@@ -456,6 +456,8 @@ function lireLignesSituation(lignes) {
   const L = lignes.map(l => typeof l === 'string' ? { t: l, p: 0 } : l);
   for (let k = 0; k < L.length; k++) {
     const raw = L[k].t, s = raw.trim(); if (!s) continue;
+    // pieds et en-têtes de page (SIRET, n° TVA, « Page x / y », « Suite facture », titres de colonnes) : jamais une suite de ligne
+    if (/\bsire[nt]\b|n°\s*tva|tva intracom|^page\s*\d+\s*\/\s*\d+$|^suite facture|^d[ée]signation\s+unit[ée]|^prix$|^unitaire$|capital de|\biban\b|\brcs\b/i.test(s)) continue;
     const tot = (re, key) => { if (re.test(s)) { const v = montantsDans(s); if (v.length) out.totaux[key] = out.totaux[key] ?? v[0]; return true } return false; };
     if (/sous[- ]?total/i.test(s)) { const v = montantsDans(s); const m = s.match(/sous[- ]?total\s*:?\s*([A-Z])\b/i); out.sousTotaux.push({ ch: m ? m[1].toUpperCase() : ch, mt: v.length ? v[v.length - 1] : 0, p: L[k].p }); att = null; continue; }
     if (tot(/a d[ée]duire|d[ée]duction/i, 'deduction')) continue;
@@ -1389,23 +1391,26 @@ function lireRepartitionTexte(txt) {
 if (typeof module !== 'undefined') Object.assign(module.exports, { lireComptes, lireRepartitionTexte, corrigerIban });
 
 /* ===== Bordereau des prix unitaires (BPU) : prix en lettres (qui priment), unité, désignation ===== */
-function lettresEnNombre(s) {
+function lettresEnNombreX(s) {
   const V = { zero: 0, 'zéro': 0, un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10, onze: 11, douze: 12, treize: 13, quatorze: 14, quinze: 15, seize: 16, vingt: 20, vingts: 20, trente: 30, quarante: 40, cinquante: 50, soixante: 60, septante: 70, huitante: 80, nonante: 90 };
-  const fix = w => ({ vinat: 'vingt', vingf: 'vingt', vinqt: 'vingt', cinquante: 'cinquante', quarre: 'quatre', quatte: 'quatre', soixanle: 'soixante', milles: 'mille', cents: 'cent' })[w] || w;
-  const nb = txt => { const T = txt.toLowerCase().replace(/[-–]/g, ' ').replace(/\bet\b/g, ' ').split(/\s+/).map(fix).filter(Boolean); let tot = 0, cur = 0, ok = false;
+  const MOTS = [...Object.keys(V), 'cent', 'cents', 'mille', 'million', 'millions'];
+  const lev = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+  let doute = false;
+  const fix = w => { if (MOTS.includes(w)) return w; if (w.length < 3) { if (w) doute = true; return ''; } let best = null; MOTS.forEach(m => { const d = lev(w, m); if (d <= (m.length >= 6 ? 2 : 1) && (!best || d < best.d)) best = { m, d }; }); doute = true; return best ? best.m : ''; };
+  const nb = txt => { const T = txt.toLowerCase().replace(/[-–]/g, ' ').replace(/\bet\b/g, ' ').replace(/[^a-zàâçéèêëîïôûùüÿ ]/g, ' ').split(/\s+/).filter(Boolean).map(fix).filter(Boolean); let tot = 0, cur = 0, ok = false;
     for (let i = 0; i < T.length; i++) { const w = T[i];
       if (w in V) { if (w.startsWith('vingt') && i > 0 && T[i - 1] === 'quatre' && cur % 100 === 4) { cur += 76; } else cur += V[w]; ok = true; }
-      else if (w === 'cent') { cur = (cur || 1) * 100; ok = true; }
+      else if (w === 'cent' || w === 'cents') { cur = (cur || 1) * 100; ok = true; }
       else if (w === 'mille') { tot += (cur || 1) * 1000; cur = 0; ok = true; }
       else if (/^millions?$/.test(w)) { tot += (cur || 1) * 1e6; cur = 0; ok = true; }
-      else if (/^\d+$/.test(w)) { cur += +w; ok = true; }
     } return ok ? tot + cur : null; };
   const t = String(s || '').toLowerCase().replace(/[’']/g, ' ');
-  const m = t.match(/^(.*?)\beuros?\b(.*)$/); if (!m) return null;
-  const e = nb(m[1]); if (e == null) return null;
-  const c = m[2].replace(/\b(cents?|centimes?)\b.*$/, '').trim(); const cv = c ? nb(c) : 0;
-  return Math.round((e + (cv || 0) / 100) * 100) / 100;
+  const m = t.match(/^(.*?)\be+u+r+o+s?\b(.*)$/) || t.match(/^(.*?)\b(?:eur|eu|euro?s?)\w*\b(.*)$/); if (!m) return { v: null, doute: true };
+  const e = nb(m[1]); if (e == null) return { v: null, doute: true };
+  const c = m[2].replace(/\b(c[ae]nts?|centimes?)\b.*$/, '').trim(); const cv = c ? nb(c) : 0;
+  return { v: Math.round((e + (cv || 0) / 100) * 100) / 100, doute };
 }
+function lettresEnNombre(s) { return lettresEnNombreX(s).v; }
 function uniteBPU(s) { const t = String(s || '').toLowerCase();
   return /forfait/.test(t) ? 'F' : /m[eè]tre cube|m3/.test(t) ? 'm3' : /m[eè]tre carr|m2/.test(t) ? 'm2' : /d[ée]cim[eè]tre/.test(t) ? 'dm/ml' : /m[eè]tre lin|m[eè]tre\b/.test(t) ? 'ml' : /heure/.test(t) ? 'h' : /tonne/.test(t) ? 't' : /kilo/.test(t) ? 'kg' : /jour/.test(t) ? 'j' : /unit|pi[eè]ce|ensemble/.test(t) ? 'u' : ''; }
 function lireBPU(txt) {
@@ -1413,14 +1418,17 @@ function lireBPU(txt) {
   if (!/bordereau des prix/i.test(L.slice(0, 120).join(' '))) return null;
   const reP = /^(Le|La|Les|L')\s*([^:]{2,45})\s*:\s*(.+?euros?.*)$/i; const out = []; let deb = 0;
   const parasite = l => /^(N°|N\s*°|D[ée]signation des prix|Prix en chiffres|Prix unitaire|il|ii|\|)$/i.test(l) || /D[ée]signation des prix unitaires|valeur en toutes lettres/i.test(l);
-  L.forEach((l, i) => { const m = l.match(reP); if (!m) return; const pu = lettresEnNombre(m[3]);
+  L.forEach((l, i) => { const m = l.match(reP); if (!m) return; const LX = lettresEnNombreX(m[3]); const pu = LX.v;
     const seg = L.slice(deb, i); deb = i + 1; const k = seg.findIndex(x => /^ce prix r[ée]mun[eè]re/i.test(x));
     const avant = (k >= 0 ? seg.slice(0, k) : seg.slice(0, 2)).filter(x => !parasite(x) && !/^[*•]/.test(x));
     const codes = seg.filter(x => /^[|\[]?\s*\d{1,3}(?:[a-z](?![a-zA-Zéèà]))?\s*[|\]\[]?\s*[A-ZÉÈÀ"“«]/.test(x) && !/^\d+\s*(ce prix|[*•])/i.test(x));
     const h = codes.length ? codes[codes.length - 1] : (avant[avant.length - 1] || ''); let code = '', des = h, fig = null;
     const mc = h.match(/^[|\[]?\s*(\d{1,3}(?:[a-z](?![a-zA-Zéèà]))?)\s*[|\]\[]?\s*(.*)$/); if (mc && /[A-Za-zÉ]/.test(mc[2].charAt(0))) { code = mc[1].replace(/\s/g, '').toLowerCase(); des = mc[2]; }
     const mf = des.match(/\s(\d+(?:[.,;]\d{1,2})?)\s*€?$/); if (mf) { fig = parseFloat(mf[1].replace(/[;,]/, '.')); des = des.slice(0, mf.index).trim(); }
-    out.push({ code, des: des.replace(/^[|\s]+/, ''), u: uniteBPU(m[2]), pu: pu != null ? pu : fig, puLettres: pu, puChiffres: fig, ecart: pu != null && fig != null && Math.abs(pu - fig) > 0.004 });
+    const ecart = pu != null && fig != null && Math.abs(pu - fig) > 0.004;
+    // prix en lettres retenu (il prime), sauf lecture douteuse du scan : on propose alors le prix en chiffres, à confirmer
+    const retenu = pu == null ? fig : ecart && LX.doute ? fig : pu;
+    out.push({ code, des: des.replace(/^[|\s]+/, ''), u: uniteBPU(m[2]), pu: retenu, puLettres: pu, puChiffres: fig, lettres: m[3].trim(), doute: LX.doute, ecart, aVerifier: ecart || pu == null || (LX.doute && fig == null) });
   });
   // n° illisibles : déduits des n° voisins quand la suite est continue
   const nv = c => /^\d+$/.test(c) ? +c : null;
@@ -1441,10 +1449,10 @@ function bpuEnReference(art, de) {
     else if (DE.length) { const M = mots(x.des); const dM = [...M].filter(w => /\d/.test(w)); let best = null; DE.forEach(l => { const N = mots(l.des); if (!N.size || !M.size) return; const dN = [...N].filter(w => /\d/.test(w)); if (dM.length && dN.length && !dM.some(w => N.has(w))) return; let c = 0; M.forEach(w => { if (N.has(w)) c++; }); const sc = c / Math.max(M.size, N.size); if (!best || sc > best.sc) best = { sc, l }; });
       if (best && best.sc >= (code ? 0.8 : 0.6)) { code = best.l.code; ch = best.l.ch; } }
     if (!code) { nonRel.push(x.des); return; } code = normCode(code);
-    const key = ch + '|' + code; if (lignes[key]) return; lignes[key] = { code, ch, des: x.des, u: x.u, q: null, pu: x.pu, bpu: x }; (parCode[code] = parCode[code] || []).push(lignes[key]); n++; dernier = code; });
+    const key = ch + '|' + code; if (lignes[key]) return; lignes[key] = { code, ch, des: x.des, u: x.u, q: null, pu: x.pu != null && x.pu !== '' ? +x.pu : null, bpu: x }; x.codeRel = code; (parCode[code] = parCode[code] || []).push(lignes[key]); n++; dernier = code; });
   return { lignes, parCode, n, nonRel, articles: art.length };
 }
-if (typeof module !== 'undefined') Object.assign(module.exports, { lettresEnNombre, lireBPU, bpuEnReference });
+if (typeof module !== 'undefined') Object.assign(module.exports, { lettresEnNombre, lettresEnNombreX, lireBPU, bpuEnReference });
 
 </script>
 <script>
@@ -1840,6 +1848,14 @@ document.addEventListener('change',async e=>{const el=e.target;if(!el.dataset||!
   ${R.rep.some(x=>x.e.some(y=>/résorption/.test(y)))?'<p class="hint">Écart de résorption d’avance : le logiciel calcule la résorption à partir du montant du marché de chaque membre. Saisis ces montants (onglet Titulaire & sous-traitants, ou répartition des tranches) pour que les prochains certificats la calculent ; les montants déjà certifiés restent figés.</p>':''}
   <p class="hint">${R.revRep&&R.revRep.length?'Les écarts de révision sont calculés avec les indices repris ci-dessus. ':'Pour contrôler la révision, importe aussi l’annexe de révision (ou l’export Chorus), ou renseigne les indices de chaque décompte : un écart s’affiche alors s’il y en a un. '}La numérotation des prochains certificats reprend à partir du n°${esc(a.certDebut)} compté depuis le premier décompte importé.</p>`)}catch(x){modal('Import impossible',`<p>${esc(x.message||x)}</p>`)}});
 
+/* bandeau « fin contractuelle en vigueur » (OS + avenants), repris dans Décomptes, Contrôle situation et OS & réception */
+function finContractuelle(a){let C;try{C=calcOSa(a)}catch(e){return null}if(!C)return null;
+ const der=[...C.etapes].reverse().find(e=>e.depart||e.prolong||e.reprise||e.arret||String(e.id).startsWith('av:'));let src='';
+ if(der){if(String(der.id).startsWith('av:')){const v=(a.avn||[]).find(x=>'av:'+x.id===der.id);src=`avenant n°${v?v.num:'?'}${v&&v.dateMoa?' du '+dmy(v.dateMoa):''}`}else src=`OS n°${der.num}${der.date?' du '+dmy(der.date):''}`}
+ return {C,src}}
+function bandeauDelai(a,compact){const F=finContractuelle(a);if(!F||(!F.C.fin&&!F.C.suspendu))return `<div class="card" style="padding:10px 14px"><b>Fin contractuelle des travaux :</b> <span class="hint" style="margin:0">non calculable — saisis l’OS de démarrage (onglet OS & réception).</span></div>`;const {C,src}=F;const E=entretienInfo(a);const auj=today();
+ const dep=!C.suspendu&&C.fin&&C.fin<auj&&!recGen(a).date;
+ return `<div class="card" style="padding:10px 14px${dep?';border-color:#e8c95a':''}"><b>Fin contractuelle des travaux en vigueur :</b> ${C.suspendu?`<b>travaux arrêtés</b>${C.rest?' (délai restant '+esc(texteDelai(C.rest))+')':''}`:`<b style="color:var(--mg)">${dmy(C.fin)}</b>`}${src?` <span class="hint" style="margin:0">— dernière modification : ${esc(src)}</span>`:''}${avDelaisHTML(a,C)?`<div class="hint" style="margin:2px 0 0">y compris ${avDelaisHTML(a,C)}</div>`:''}${E?`<div class="hint" style="margin:2px 0 0">Période d'entretien ${E.fin?'jusqu’au '+dmy(E.fin):'('+E.mois+' mois à compter du PV de réception)'}</div>`:''}${dep&&!compact?`<div class="hint" style="margin:2px 0 0;color:#9a6700">Délai dépassé depuis le ${dmy(C.fin)} : réception, OS de prolongation, avenant ou pénalités à prévoir.</div>`:''}</div>`}
 function vDecomptes(){const a=A(),P=a.prix,R=calc(a);const multi=a.intervenants.length>1;
  const cards=R.rows.map((o,n)=>{const d=o.d;
   const idx=P.type==='revision'?`<p class="hint" style="margin:10px 0 6px">Facture ${deM(d.mois)} − ${num(P.decalage)} mois → index ${deM(o.moisIdx).replace(/^(d'|de )(.*)$/,'$1<b>$2</b>')}</p><div class="grid">${(()=>{const PD=prixDec(a,d);return (PD.avenant?`<p class="hint" style="grid-column:1/-1;margin:0">Formule de l’avenant n°${esc(PD.avenant)}${PD.depuis?' (à partir du décompte n°'+esc(PD.depuis)+')':' (depuis l’origine)'}</p>`:'')+PD.termes.map(k=>`<label class="f">${esc(k.nom)} (d−${num(P.decalage)})${NI(`decomptes.${n}.idx.${k.nom}`,d.idx&&d.idx[k.nom],{al:k.nom})}<span class="hint" style="margin:2px 0 0;font-weight:400">Mo ${esc(ml(PD.mo))} : <b>${num(k.i0)?nbs(k.i0):'non renseigné'}</b></span></label>`).join('')})()}</div>${o.manque?'':`<p class="hint" style="margin:4px 0 0">Coefficient ${nb(o.C,6)} → variation ${o.x>=0?'+':''}${nb(o.x*100,1)} %</p>`}`:'';
@@ -1876,7 +1892,7 @@ function vDecomptes(){const a=A(),P=a.prix,R=calc(a);const multi=a.intervenants.
   <div class="row" style="margin-top:8px;gap:6px">${alertes(a,R,o).map(([k,m])=>`<span class="pill ${k}">${esc(m)}</span>`).join('')}</div></div>`}).join('');
  const last=R.rows[R.rows.length-1];
  return `<div class="row" style="justify-content:space-between;margin-bottom:12px"><div><h2>Décomptes</h2><p class="hint" style="margin:0">Saisis le montant HT du mois de chaque entreprise, ou importe directement sa situation PDF.</p></div>
- <span class="row" style="gap:8px"><label class="btn">Importer certificats, annexes de révision ou exports Chorus (PDF, Excel)<input type="file" accept=".pdf,.xls,.xlsx" data-certimp="1" multiple hidden></label><button class="btn pri" data-a="addD">+ Nouveau décompte</button></span></div>${bandeauIndex(a)}
+ <span class="row" style="gap:8px"><label class="btn">Importer certificats, annexes de révision ou exports Chorus (PDF, Excel)<input type="file" accept=".pdf,.xls,.xlsx" data-certimp="1" multiple hidden></label><button class="btn pri" data-a="addD">+ Nouveau décompte</button></span></div>${bandeauDelai(a)}${bandeauIndex(a)}
  ${cards||'<div class="card">Aucun décompte pour l\'instant. Clique sur « Nouveau décompte ».</div>'}
  ${last?`<div class="card"><b>Cumul au décompte n° ${esc(last.d.num)}</b><div class="sum" style="border:0;margin:0"><span>Travaux HT <b>${eur(last.cumTot.base)}</b></span><span>Révision payée <b>${eur(last.cumTot.revPaye)}</b></span><span>Total TTC <b>${eur(last.cumTot.brut)}</b></span><span class="pay">Net payé <b>${eur(last.cumTot.net)}</b></span>${num(a.montantMarche)?`<span>Avancement <b>${nb(last.cumTot.base/(num(a.montantMarche)+num(a.avenants))*100,1)} %</b></span>`:''}</div></div>`:''}`}
 
@@ -1891,12 +1907,27 @@ function ctrlCtx(){const a=A();if(S.cN==null||S.cN>=a.decomptes.length)S.cN=Math
  const C=d&&d.ctrl&&d.ctrl[it.id];const R=calc(a);const o=R.rows[S.cN];
  let res=null;if(C){res=controlerSituation(C.sit,refA(a),o?o.ant[it.id].base:null,num(a.tva)/100);res.anomalies.forEach((x,k)=>x.k=k)}
  return {a,d,it,C,o,res}}
+/* vérification / correction des prix lus dans un BPU scanné */
+function bpuVerif(a,k){const r=refsDe(a)[k];if(!r||!r.art)return;let seul=r.art.some(x=>x.aVerifier&&!x.verifie);
+ const draw=()=>{const L=r.art.map((x,i)=>({x,i})).filter(o=>!seul||o.x.aVerifier);
+  return `<p class="hint">Le prix en lettres prime ; en cas de lecture douteuse du scan, choisis le bon prix ou saisis-le. Le n° de prix peut aussi être corrigé.</p>
+  <label class="row" style="gap:6px;margin-bottom:6px"><input type="checkbox" id="bvSeul"${seul?' checked':''}> n'afficher que les prix à vérifier (${r.art.filter(x=>x.aVerifier).length})</label>
+  <div class="scroll" style="max-height:60vh"><table class="t"><thead><tr><th>N°</th><th>Désignation</th><th>U</th><th class="r">En chiffres</th><th>En lettres (lu)</th><th class="r">Prix retenu</th></tr></thead><tbody>
+  ${L.map(({x,i})=>`<tr style="${x.aVerifier&&!x.verifie?'background:#fff4e5':''}"><td><input data-bvc="${i}" value="${esc(x.codeRel||x.code||'')}" style="width:56px"></td><td style="max-width:300px">${esc(x.des.slice(0,90))}</td><td>${esc(x.u)}</td>
+   <td class="r">${x.puChiffres!=null?`<button class="btn sm" data-bvp="${i}" data-v="${x.puChiffres}">${nb(x.puChiffres)}</button>`:'—'}</td>
+   <td style="max-width:260px"><span class="hint" style="margin:0">${esc(x.lettres||'')}</span>${x.puLettres!=null?` <button class="btn sm" data-bvp="${i}" data-v="${x.puLettres}">${nb(x.puLettres)}</button>`:''}</td>
+   <td class="r"><input class="n" data-bvv="${i}" value="${x.pu==null?'':esc(nbs(x.pu))}" style="width:90px"></td></tr>`).join('')}</tbody></table></div>`};
+ const ov=modal('Prix du BPU : '+esc(r.fichier),draw(),'<button class="btn pri" id="bvOk">Enregistrer</button>');
+ const lire=()=>{ov.querySelectorAll('[data-bvv]').forEach(e=>{const x=r.art[+e.dataset.bvv];const v=parseN(e.value);x.pu=e.value.trim()===''?null:v;x.verifie=true});ov.querySelectorAll('[data-bvc]').forEach(e=>{const x=r.art[+e.dataset.bvc];const c=e.value.trim();if(c!==(x.codeRel||x.code||'')){x.code=c;x.codeRel=''}})};
+ ov.addEventListener('click',e=>{const b=e.target.closest('[data-bvp]');if(b){const inp=ov.querySelector(`[data-bvv="${b.dataset.bvp}"]`);inp.value=nbs(+b.dataset.v);inp.style.background='#e6f6ec'}});
+ ov.addEventListener('change',e=>{if(e.target.id==='bvSeul'){lire();seul=e.target.checked;ov.querySelector('.body').innerHTML=draw()}});
+ $('#bvOk').onclick=()=>{lire();const de=combinerReferences(refsDe(a).filter(x=>x!==r&&!/^BPU/i.test(x.type||'')));const n=bpuEnReference(r.art,de);Object.assign(r,{lignes:n.lignes,parCode:n.parCode,n:n.n,nonRel:n.nonRel});save();closeModal();render();toast('Prix du BPU enregistrés')}}
 function vCtrl(){const {a,d,it,C,o,res}=ctrlCtx();if(!d)return '<h2>Contrôle de situation</h2><div class="card">Crée d\'abord un décompte.</div>';
  const saisi=o?o.cum[it.id].base:0;
  const refs=refsDe(a),ref=refA(a);
  const anom=res?res.anomalies:[];const ex=new Set((C&&C.exclus)||[]);
  const G={err:['warn','Erreur'],warn:['warn','À justifier'],info:['','Info']};
- return `<h2>Contrôle de la situation</h2><p class="hint">Charge la situation PDF de l'entreprise et la référence (projet de DGD, détail estimatif ou BPU). Le logiciel vérifie les calculs, les prix unitaires, les quantités et les totaux, puis prépare tes observations et le visa.</p>
+ return `<h2>Contrôle de la situation</h2><p class="hint">Charge la situation PDF de l'entreprise et la référence (projet de DGD, détail estimatif ou BPU). Le logiciel vérifie les calculs, les prix unitaires, les quantités et les totaux, puis prépare tes observations et le visa.</p>${bandeauDelai(a,true)}
  <div class="card"><div class="grid">
   <label class="f">Décompte<select id="cN">${a.decomptes.map((x,k)=>`<option value="${k}"${k===S.cN?' selected':''}>n° ${esc(x.num)}</option>`).join('')}</select></label>
   <label class="f">Entreprise<select id="cI">${a.intervenants.map(x=>`<option value="${x.id}"${x.id===it.id?' selected':''}>${esc(x.nom||'?')}</option>`).join('')}</select></label></div></div>
@@ -1905,7 +1936,7 @@ function vCtrl(){const {a,d,it,C,o,res}=ctrlCtx();if(!d)return '<h2>Contrôle de
   ${refs.length?`<p class="hint" style="margin:8px 0">Pour chaque prix, la pièce la plus basse de la liste l'emporte : le marché en premier (le <b>BPU prime sur le DE</b> pour les prix unitaires, le DE donne les quantités), puis les avenants et prix nouveaux, puis le projet de DGD.</p>${ref&&ref.ecartsBPU&&ref.ecartsBPU.length?`<details style="margin:6px 0"><summary><span class="pill warn">${ref.ecartsBPU.length} prix différent${ref.ecartsBPU.length>1?'s':''} entre le DE et le BPU : le BPU est retenu</span></summary><table class="t"><thead><tr><th>N°</th><th>Désignation</th><th class="r">DE</th><th class="r">BPU</th></tr></thead><tbody>${ref.ecartsBPU.map(x=>`<tr><td>${esc(x.code)}</td><td>${esc((x.des||'').slice(0,60))}</td><td class="r">${nb(x.de)}</td><td class="r"><b>${nb(x.bpu)}</b></td></tr>`).join('')}</tbody></table></details>`:''}<div class="scroll"><table class="t"><thead><tr><th></th><th>Pièce</th><th>Fichier</th><th class="r">Prix</th><th></th></tr></thead><tbody>
   ${refs.map((r,k)=>`<tr><td><input type="checkbox" data-refon="${k}" ${r.actif!==false?'checked':''} aria-label="Utiliser"></td><td style="min-width:170px"><select data-reftype="${k}">${TYPES_REF.map(x=>`<option${r.type===x?' selected':''}>${x}</option>`).join('')}</select></td>
    <td>${esc(r.fichier)}${r.feuilles?` <span class="hint">(${esc(r.feuilles.join(', '))})</span>`:''}</td><td class="r">${r.n}</td>
-   <td style="white-space:nowrap"><button class="btn sm" data-a="refUp" data-i="${k}" ${k?'':'disabled'} title="Monter">↑</button> <button class="btn sm" data-a="refDown" data-i="${k}" ${k<refs.length-1?'':'disabled'} title="Descendre">↓</button> <button class="btn sm del" data-a="refDel" data-i="${k}">Retirer</button></td></tr>`).join('')}</tbody></table></div>`:''}</div></div>
+   <td style="white-space:nowrap">${r.art?`<button class="btn sm${r.art.some(x=>x.aVerifier&&!x.verifie)?' pri':''}" data-a="bpuVerif" data-i="${k}">Vérifier les prix${r.art.filter(x=>x.aVerifier&&!x.verifie).length?' ('+r.art.filter(x=>x.aVerifier&&!x.verifie).length+')':''}</button> `:''}<button class="btn sm" data-a="refUp" data-i="${k}" ${k?'':'disabled'} title="Monter">↑</button> <button class="btn sm" data-a="refDown" data-i="${k}" ${k<refs.length-1?'':'disabled'} title="Descendre">↓</button> <button class="btn sm del" data-a="refDel" data-i="${k}">Retirer</button></td></tr>`).join('')}</tbody></table></div>`:''}</div></div>
  <div class="card"><div class="row" style="justify-content:space-between"><div><b>Situation de ${esc(it.nom||'l\'entreprise')}</b> ${C?`<span class="pill ok">${esc(C.fichier)} — ${res.nbLignes} lignes lues</span>${C.sit.nbEtats>1?` <span class="pill warn">Le PDF contient ${C.sit.nbEtats} états : l'état cumulé a été retenu</span>`:''}`:''}</div>
   <label class="btn sm pri" style="display:inline-flex;align-items:center">${C?'Recharger':'Charger'} la situation PDF<input type="file" id="fSit" accept=".pdf" hidden></label></div>
  ${C?`<div class="sum"><span>Cumul HT lu <b>${eur(res.cumul)}</b></span><span>Somme des lignes <b>${eur(res.somme)}</b></span>${C.sit.totaux.deduction!=null?`<span>Situation précédente déduite <b>${eur(Math.abs(C.sit.totaux.deduction))}</b></span>`:''}<span>Montant du mois <b>${eur(res.mois)}</b></span>
@@ -2279,8 +2310,8 @@ $('#app').addEventListener('change',async e=>{const el=e.target;
   try{const L=await pdfLignes(f);let lignes=L;if(L.map(l=>l.t).join('').replace(/\s/g,'').length<200){const t=await texteDe(f,m=>{const b=$('#ov .body');if(b)b.innerHTML='<p>'+esc(typeof m==='string'?m:'Reconnaissance du texte…')+'</p>'});lignes=t.split('\n').map(x=>({t:x,p:0}))}
    const sit=lireLignesSituation(lignes);d.ctrl=d.ctrl||{};d.ctrl[it.id]={fichier:f.name,date:today(),sit,exclus:[],ajout:''};CTRL_FILES[d.id+'|'+it.id]=f;closeModal();render();toast(sit.lignes.length+' lignes lues')}catch(x){modal('Lecture impossible',`<p>${esc(x.message||x)}</p>`)}return}
  if(el.id==='fRef'){const f=el.files[0];if(!f)return;const a=A();
-  try{if(/\.pdf$/i.test(f.name)){const t=await texteDe(f);const art=lireBPU(t);if(art){const de=refA(a);const ref=bpuEnReference(art,de);refsDe(a).push({...ref,fichier:f.name,type:'BPU (prix de référence)'});render();
-    modal('BPU lu',`<p>${art.length} prix lus (prix en lettres, qui priment sur les chiffres), ${ref.n} rattachés aux n° de prix${de&&de.n?' du détail estimatif':''}.</p>${ref.nonRel.length?`<p class="hint">Non rattachés (n° illisible${de&&de.n?' et désignation sans équivalent dans le DE':' : charge d’abord le DE pour les rattacher par désignation'}) :</p><ul class="hint">${ref.nonRel.slice(0,12).map(x=>'<li>'+esc(x)+'</li>').join('')}${ref.nonRel.length>12?'<li>…</li>':''}</ul>`:''}${art.filter(x=>x.ecart).length?`<p><b>Prix en chiffres différents des prix en lettres</b> (les lettres sont retenues) :</p><ul class="hint">${art.filter(x=>x.ecart).map(x=>`<li>${esc(x.code||'?')} ${esc(x.des.slice(0,60))} : ${nb(x.puChiffres)} en chiffres / ${nb(x.puLettres)} en lettres</li>`).join('')}</ul>`:''}`);return}
+  try{if(/\.pdf$/i.test(f.name)){modal('Lecture de la pièce','<p>Lecture…</p>');const t=await texteDe(f,m=>{const b=$('#ov .body');if(b)b.innerHTML='<p>'+esc(m)+'</p>'},{fin:true});closeModal();const art=lireBPU(t);if(art){const de=refA(a);const ref=bpuEnReference(art,de);refsDe(a).push({...ref,art,fichier:f.name,type:'BPU (prix de référence)'});render();
+    const nv=art.filter(x=>x.aVerifier).length;modal('BPU lu',`<p>${art.length} prix lus (prix en lettres, qui priment sur les chiffres), ${ref.n} rattachés aux n° de prix${de&&de.n?' du détail estimatif':''}.</p>${nv?`<p><span class="pill warn">${nv} prix à vérifier</span> (chiffres et lettres différents ou lecture incertaine) : <button class="btn sm pri" data-a="bpuVerif" data-i="${refsDe(a).length-1}">Vérifier et corriger</button></p>`:''}${ref.nonRel.length?`<p class="hint">Non rattachés (n° illisible${de&&de.n?' et désignation sans équivalent dans le DE':' : charge d’abord le DE pour les rattacher par désignation'}) :</p><ul class="hint">${ref.nonRel.slice(0,12).map(x=>'<li>'+esc(x)+'</li>').join('')}${ref.nonRel.length>12?'<li>…</li>':''}</ul>`:''}${art.filter(x=>x.ecart).length?`<p><b>Prix en chiffres différents des prix en lettres</b> (les lettres sont retenues) :</p><ul class="hint">${art.filter(x=>x.ecart).map(x=>`<li>${esc(x.code||'?')} ${esc(x.des.slice(0,60))} : ${nb(x.puChiffres)} en chiffres / ${nb(x.puLettres)} en lettres</li>`).join('')}</ul>`:''}`);return}
     const ref=lireReference(t.split('\n').map(l=>l.trim().split(/\s{2,}/)));if(!ref.n)throw new Error('Aucun prix reconnu dans ce PDF : utilise de préférence le fichier Excel.');refsDe(a).push({...ref,fichier:f.name,type:typeRef(a,f.name)});render();toast(ref.n+' prix chargés');return}
    const sh=await lireXlsx(await f.arrayBuffer());
    const ov=modal('Référence : '+esc(f.name),`<p class="hint">Choisis les feuilles à utiliser (par exemple la tranche concernée par la situation).</p>${sh.map((s,k)=>`<label class="pdfl" style="cursor:pointer"><input type="checkbox" data-sh="${k}" ${k===0?'checked':''}><span class="tx">${esc(s.nom)} — ${lireReference(s.rows).n} prix</span></label>`).join('')}`,'<button class="btn pri" id="refOk">Utiliser</button>');
@@ -2339,6 +2370,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  if(act==='avFtDel'){a.avn[i].formule.termes.splice(+b.dataset.k,1);render();return}
  if(act==='neutAdd'){const o=a.os[+b.dataset.k];o.neut=o.neut||[];o.neut.push({du:'',au:'',motif:''});render();return}
  if(act==='neutDel'){const [x,k]=b.dataset.k.split('|');a.os[+x].neut.splice(+k,1);render();return}
+ if(act==='bpuVerif'){bpuVerif(a,i);return}
  if(act==='normCoef'){const w=poidsT(a.prix);a.prix.termes.forEach((k,i)=>k.coef=w[i]);render();return}
  if(act==='addD'){const l=a.decomptes[a.decomptes.length-1];a.decomptes.push({id:uid(),num:String(a.decomptes.length+1),mois:l?addMonths(l.mois,1):today().slice(0,7),date:today(),solde:false,idx:{},montants:{},penalites:''});render();scrollTo(0,document.body.scrollHeight)}
  if(act==='delD'){if(b.dataset.ok){a.decomptes.splice(i,1);render()}else{b.dataset.ok=1;b.textContent='Confirmer'}}
@@ -2459,7 +2491,7 @@ function vOS(){const a=A();if(CHANTIER()){recs(a);osDe(a);a.levees=a.levees||[];
  const ed=L.find(o=>o.id===S.osEdit);
  return `<div class="row" style="justify-content:space-between"><div><h2>OS & réception</h2><p class="hint">Ordres de service, délai contractuel (mêmes règles que ton classeur « Gestion OS »), réception, levée des réserves et pénalités de retard.</p></div>
  <label class="btn pri" style="display:inline-flex;align-items:center">Lire des OS ou un registre « Gestion OS » (PDF, Word, Excel)<input type="file" id="fOS" multiple accept=".pdf,.doc,.docx,.xlsx,image/*" hidden></label></div>
- <div class="card"><div class="row" style="gap:16px;flex-wrap:wrap;align-items:center"><div><b>Début des travaux :</b> ${C.debut?dmy(C.debut):'—'}${C.prep?` <span class="hint" style="margin:0">(préparation dès le ${dmy(C.prep)})</span>`:''}</div><div><b>Fin contractuelle en vigueur :</b> ${C.fin?`<b style="color:var(--mg)">${dmy(C.fin)}</b>`:'—'}${avDelaisHTML(a,C)?`<div class="hint" style="margin:0">y compris ${avDelaisHTML(a,C)}</div>`:''}</div>${etat}
+ <div class="card"><div class="row" style="gap:16px;flex-wrap:wrap;align-items:center"><div><b>Début des travaux :</b> ${C.debut?dmy(C.debut):'—'}${C.prep?` <span class="hint" style="margin:0">(préparation dès le ${dmy(C.prep)})</span>`:''}</div><div><b>Fin contractuelle en vigueur :</b> ${C.fin?`<b style="color:var(--mg)">${dmy(C.fin)}</b>${(()=>{const F=finContractuelle(a);return F&&F.src?` <span class="hint" style="margin:0">(${esc(F.src)})</span>`:''})()}`:C.suspendu?'<b>travaux arrêtés</b>':'—'}${avDelaisHTML(a,C)?`<div class="hint" style="margin:0">y compris ${avDelaisHTML(a,C)}</div>`:''}</div>${etat}
   ${C.arrets.length?`<div class="hint" style="margin:0">Arrêts : ${C.arrets.map(x=>`${dmy(x.du)} → ${x.au?dmy(x.au):'…'}`).join(' ; ')}</div>`:''}</div></div>
  <div class="card"><h3 style="margin-top:0">Ordres de service</h3>
  <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:10px">${OS_TYPES.map(([k,t])=>`<button class="btn sm" data-a="osAdd" data-t="${k}">+ ${t}</button>`).join('')}<button class="btn sm" data-a="pvDoc" data-k="reg">Registre des OS (PDF)</button></div>
@@ -2829,7 +2861,7 @@ function carteReception(a){const L=recs(a),i=recIdx(a),R=L[i];R.constats=R.const
  ${F('Maître d’ouvrage (intitulé)',p('moaTitre'),{ph:'Monsieur le Maire de '+communeDe(a)})}<label class="row" style="gap:6px;min-height:40px"><input type="checkbox" data-p="${p('moeRep')}" ${R.moeRep?'checked':''}> Le maître d’œuvre agit aussi comme représentant du maître d’ouvrage</label>
  <label class="f">Entrepreneur<select data-p="${p('ent')}"><option value="vierge"${presEnt(R)==='vierge'?' selected':''}>à compléter sur place</option><option value="present"${presEnt(R)==='present'?' selected':''}>présent (dûment convoqué)</option><option value="absent"${presEnt(R)==='absent'?' selected':''}>absent (dûment convoqué)</option></select></label>
  <label class="f">Réception<select data-p="${p('prononcee')}" data-re="1"><option value="vierge"${pron(R)==='vierge'?' selected':''}>à compléter sur place</option><option value="sans"${pron(R)==='sans'?' selected':''}>prononcée sans réserve</option><option value="avec"${R.prononcee==='avec'?' selected':''}>prononcée avec réserves</option><option value="non"${R.prononcee==='non'?' selected':''}>non prononcée (PV de non-réception)</option></select></label>
- ${F('Date d’achèvement retenue',p('achevement'),{type:'date',re:1})}${(()=>{const C=calcOSa(a);if(!C.fin)return '';const ach=R.achevement;const r=ach&&ach>C.fin?nbJours(jISO(C.fin),jISO(ach)):0;return `<p class="hint" style="align-self:end">Fin contractuelle (OS${(a.avn||[]).some(v=>num(v.delN))?' et avenants':''}) : <b>${dmy(C.fin)}</b>${ach?(r?` – achèvement ${r} jour${r>1?'s':''} après`:' – achèvement dans les délais'):''}</p>`})()}${(()=>{const E=entretienInfo(a);return E?`<p class="hint" style="align-self:end">Période d'entretien : <b>${E.mois} mois</b> (${esc(E.detail)})${E.fin?` — du ${dmy(E.debut)} au <b>${dmy(E.fin)}</b>`:' — à compter de la date du PV'}</p>`:''})()}${pron(R)==='avec'?F('Réserves à lever pour le',p('leverAvant'),{type:'date'}):''}
+ ${F('Date d’achèvement retenue',p('achevement'),{type:'date',re:1})}${(()=>{const C=calcOSa(a);if(!C.fin)return '';const ach=R.achevement;const r=ach&&ach>C.fin?nbJours(jISO(C.fin),jISO(ach)):0;const F=finContractuelle(a);return `<p class="hint" style="align-self:end">Fin contractuelle (OS${(a.avn||[]).some(v=>num(v.delN))?' et avenants':''}) : <b>${dmy(C.fin)}</b>${F&&F.src?' – '+esc(F.src):''}${ach?(r?` – achèvement ${r} jour${r>1?'s':''} après`:' – achèvement dans les délais'):''}</p>`})()}${(()=>{const E=entretienInfo(a);return E?`<p class="hint" style="align-self:end">Période d'entretien : <b>${E.mois} mois</b> (${esc(E.detail)})${E.fin?` — du ${dmy(E.debut)} au <b>${dmy(E.fin)}</b>`:' — à compter de la date du PV'}</p>`:''})()}${pron(R)==='avec'?F('Réserves à lever pour le',p('leverAvant'),{type:'date'}):''}
  ${F('Lieu de décision du maître d’ouvrage','lieuMoa',{ph:communeDe(a)})}${F('Date de la décision du maître d’ouvrage',p('dateDecision'),{type:'date'})}${F('Mention courte « Réserves : »',p('reservesTxt'),{ph:'vide = case libre (trait si sans réserve)'})}${pron(R)==='non'?F('Travaux concernés (phrase B et C)',p('objetNon'),{ph:''}):''}</div>
  <p style="margin:10px 0 4px"><b>Constats</b> <label style="font-weight:400;margin-left:10px"><input type="checkbox" data-p="${p('constatsVierges')}" data-re="1" ${R.constatsVierges?'checked':''}> laisser les cases vierges (à cocher sur place)</label></p>${CONSTATS.map(([k,t])=>`<label class="row" style="gap:6px"><input type="checkbox" data-p="${p('constats.'+k)}" ${!R.constatsVierges&&R.constats[k]!==false?'checked':''} ${R.constatsVierges?'disabled':''}> <span${R.constatsVierges?' style="color:var(--mut)"':''}>${t}</span></label>`).join('')}
  ${pron(R)!=='sans'?`<p style="margin:12px 0 4px"><b>${pron(R)==='non'?'Motifs de la non-réception':'Réserves'}</b> <span class="hint" style="margin:0">une ligne par réserve, avec photos si besoin (annexe du PV)</span></p>
@@ -3009,12 +3041,15 @@ async function pdfLignes(file,doc){doc=doc||await pdfOuvrir(file);const out=[];
 /* OCR (scans, photos) */
 let ocrW=null;
 async function ocrWorker(prog){await loadJS('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');if(!ocrW)ocrW=await Tesseract.createWorker('fra',1,{logger:m=>prog&&m.status==='recognizing text'&&prog(m.progress)});return ocrW}
-async function texteDe(file,prog){
+async function texteDe(file,prog,opt={}){
  if(/\.pdf$/i.test(file.name)||file.type==='application/pdf'){const doc=await pdfOuvrir(file);const L=await pdfLignes(file,doc);const txt=L.map(l=>l.t).join('\n');
   if(txt.replace(/\s/g,'').length>80*doc.numPages/3)return txt;
-  const w=await ocrWorker();let all='';
-  for(let p=1;p<=doc.numPages;p++){prog&&prog(`Reconnaissance du texte, page ${p}/${doc.numPages}…`);const pg=await doc.getPage(p);const vp=pg.getViewport({scale:2.2});const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;
-   await pg.render({canvas:c,canvasContext:c.getContext('2d'),viewport:vp}).promise;const r=await w.recognize(c);all+=r.data.text+'\n'}
+  const w=await ocrWorker();let all='';if(opt.fin){try{await w.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'})}catch(e){}}
+  for(let p=1;p<=doc.numPages;p++){prog&&prog(`Reconnaissance du texte, page ${p}/${doc.numPages}…`);const pg=await doc.getPage(p);const vp=pg.getViewport({scale:opt.fin?3.2:2.2});const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;
+   const cx=c.getContext('2d');await pg.render({canvas:c,canvasContext:cx,viewport:vp}).promise;
+   if(opt.fin){/* niveaux de gris + contraste : les lettres pâles ou coupées sont mieux reconnues */const im=cx.getImageData(0,0,c.width,c.height),D=im.data;for(let k=0;k<D.length;k+=4){const g=0.3*D[k]+0.59*D[k+1]+0.11*D[k+2];const v=g<150?0:g>215?255:Math.round((g-150)*255/65);D[k]=D[k+1]=D[k+2]=v}cx.putImageData(im,0,0)}
+   const r=await w.recognize(c);all+=r.data.text+'\n'}
+  if(opt.fin){try{await w.setParameters({tessedit_pageseg_mode:'3'})}catch(e){}}
   return all}
  prog&&prog('Reconnaissance du texte de l\'image…');const w=await ocrWorker();const r=await w.recognize(file);return r.data.text}
 
