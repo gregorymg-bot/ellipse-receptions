@@ -1678,7 +1678,7 @@ function carteTranches(){const a=A();const E=trEtat(a);if(!E.length)return `<p s
 function vMarche(){return `<div class="row" style="justify-content:space-between"><div><h2>Marché</h2><p class="hint">Ces informations alimentent l'en-tête de tous les documents.</p></div>
 <label class="btn pri" style="display:inline-flex;align-items:center">Remplir depuis les pièces du marché (AE, CCAP, RC…)<input type="file" id="fPieces" multiple accept=".pdf,.doc,.docx,image/*" hidden></label></div>
 <div class="card"><div class="grid">
-${F("Nom de l'affaire (interne)",'nom',{re:1})}${F("Maître d'ouvrage",'moa')}${F('Département','dept')}${F('Lot','lot')}${F(A().typeMarche==='bc'?'Accord-cadre en date du':'Marché en date du','dateMarche',{type:'date'})}${F(A().typeMarche==='bc'?'Accord-cadre notifié le':'Notifié le','dateNotif',{type:'date'})}${F('Date d’approbation (acceptation de l’offre par le maître d’ouvrage)','dateApprob',{type:'date'})}${F('Dépôt en sous-préfecture (facultatif, selon le montant)','depotPref',{type:'date'})}
+${F("Nom de l'affaire (interne)",'nom',{re:1})}${F('N° de dossier (noms des PDF)','numDossier',{ph:(((A().nom||'').match(/\b([A-Z]\d{3,4}[A-Z]?)\b/i)||[])[1]||'').toUpperCase()||'ex. E252',re:1})}${F("Maître d'ouvrage",'moa')}${F('Département','dept')}${F('Lot','lot')}${F(A().typeMarche==='bc'?'Accord-cadre en date du':'Marché en date du','dateMarche',{type:'date'})}${F(A().typeMarche==='bc'?'Accord-cadre notifié le':'Notifié le','dateNotif',{type:'date'})}${F('Date d’approbation (acceptation de l’offre par le maître d’ouvrage)','dateApprob',{type:'date'})}${F('Dépôt en sous-préfecture (facultatif, selon le montant)','depotPref',{type:'date'})}
 ${F('Objet du chantier','chantier',{area:1,w2:1})}${F('Référence du marché (entreprise, date)','marche',{w2:1})}
 ${F('Nature','typeMarche',{sel:[['marche','Marché'],['bc',"Bon de commande d'accord-cadre"]],re:1})}${A().typeMarche==='bc'?F('Objet de l’accord-cadre','objetAC',{w2:1,ph:''})+F('Montant maximum HT pour la période (€)','maxPeriode',{n:1})+F('Référence de l’accord-cadre','refAC',{ph:''})+F('Bon de commande n°','numBC',{ph:''})+F('Bon de commande du','dateBC',{type:'date'})+F('Bon de commande notifié le','notifBC',{type:'date'}):''}${trDe(A()).length?`<label class="f">Montant du marché HT (€) – auto<input class="n" value="${esc(nbs(num(A().montantMarche)))}" readonly tabindex="-1" style="background:var(--bg2,#f3f3f3)" title="Calculé depuis les tranches (toutes tranches : ${esc(eur(montantInitial(A())))} HT)"></label>`:F(A().typeMarche==='bc'?'Montant du bon de commande HT (€)':'Montant du marché HT (€)','montantMarche',{n:1,re:1})}
 ${F('Avenants HT cumulés (€)','avenants',{n:1,re:1})}${F('Seuil d\'alerte (% du montant)','seuil',{n:1,re:1})}${F('Taux de TVA (%)','tva',{n:1,re:1})}
@@ -2409,7 +2409,17 @@ $('#selAff').addEventListener('change',e=>{S.cur=e.target.value;render()});
 
 function download(name,data,type){const b=new Blob([data],{type});const u=URL.createObjectURL(b);const l=document.createElement('a');l.href=u;l.download=name;document.body.appendChild(l);l.click();setTimeout(()=>{URL.revokeObjectURL(u);l.remove()},500)}
 const fname=s=>s.replace(/[\\/:*?"<>|]+/g,'').trim().slice(0,80)||'affaire';
-function printHTML(h){const P=$('#print');P.innerHTML=h;P.style.cssText='display:block;position:absolute;left:-12000px;top:0';
+const dossierDe=a=>((a.numDossier||'').trim()||((a.nom||'').match(/\b([A-Z]\d{3,4}[A-Z]?)\b/i)||[])[1]||'').toUpperCase();
+const lotDe=a=>{const l=String(a.lot||'').trim();if(!l||/unique/i.test(l))return '';const m=l.match(/\d+/);return m?'LOT'+m[0]:''};
+function nomPDF(a,k,x){x=x||{};const base=[dossierDe(a),lotDe(a)].filter(Boolean);const d=a.decomptes[x.n!=null?x.n:S.docN||0]||{};
+ const sit=()=>'Sit'+((String(d.num||'').match(/\d+/)||[''])[0])+(d.solde?'-Solde':'');
+ const it=x.id&&a.intervenants.length>1?(a.intervenants.find(i=>i.id===x.id)||{}).nom:'';const ent=it?'-'+it.replace(/\b(SARL|SAS|SASU|SA|EURL|TP)\b/gi,'').trim().split(/\s+/).slice(0,2).join('_'):'';
+ const R=calc(a),o=R.rows[x.n!=null?x.n:S.docN||0];
+ const t={os:()=>'OS'+((x.o&&x.o.num)||''),regos:()=>'Registre_OS',pvr:()=>(x.r&&x.r.partielle)?'PV_Partiel':'PV_réception',pvl:()=>'PV_levée_réserves',pen:()=>'Pénalités_retard',
+  cert:()=>sit()+'-Certificat-'+((o&&x.id&&o.lignes[x.id]&&o.lignes[x.id].cert)||'')+ent,recap:()=>sit()+'-Récapitulatif',obs:()=>sit()+'-Observations',ecl:()=>sit()+'-Éclatement',
+  rev:()=>sit()+'-Révision_de_prix'+ent,act:()=>sit()+'-Actualisation',dgd:()=>'DGD-Décompte_général',pack:()=>sit()}[k];
+ return fname([...base,t?t():k].filter(Boolean).join('-').replace(/-+$/,'')).replace(/\s+/g,'_')}
+function printHTML(h,titre){if(titre){const ti=document.title;document.title=titre;const r=()=>{document.title=ti;removeEventListener('afterprint',r)};addEventListener('afterprint',r);setTimeout(r,60000)}const P=$('#print');P.innerHTML=h;P.style.cssText='display:block;position:absolute;left:-12000px;top:0';
  const H=297*96/25.4;P.querySelectorAll('.sheet').forEach(s=>{s.style.boxShadow='none';s.style.minHeight='0';s.style.height='auto';const r=s.scrollHeight/H;s.style.height='';s.style.minHeight='';
   if(r>1.004&&r<=1.25){const z=1/r;s.style.zoom=z.toFixed(4);s.style.width=(210/z).toFixed(2)+'mm';s.style.height=(297/z).toFixed(2)+'mm'}else if(r>1.25){s.style.height='auto';s.style.overflow='visible'}});
  P.style.cssText='';setTimeout(()=>window.print(),80)}
@@ -2447,10 +2457,10 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  if(act==='addD'){const l=a.decomptes[a.decomptes.length-1];a.decomptes.push({id:uid(),num:String(a.decomptes.length+1),mois:l?addMonths(l.mois,1):today().slice(0,7),date:today(),solde:false,idx:{},montants:{},penalites:''});render();scrollTo(0,document.body.scrollHeight)}
  if(act==='delD'){if(b.dataset.ok){a.decomptes.splice(i,1);render()}else{b.dataset.ok=1;b.textContent='Confirmer'}}
  if(act==='voir'){S.tab='docs';S.doc='cert';S.docN=i;S.docI=null;render();scrollTo(0,0)}
- if(act==='print'){printHTML(`<div class="sheet">${docHTML(S.doc,S.docN,S.docI)}</div>`)}
+ if(act==='print'){const k=S.doc,x={n:S.docN,id:k==='cert'?S.docI:k==='rev'?S.docRI:null};if(k==='os')x.o=osDe(a).find(y=>y.id===S.docOS)||osTries(a.os).pop();if(k==='pvr')x.r=recs(a)[Math.min(S.docR||0,recs(a).length-1)];printHTML(`<div class="sheet">${docHTML(S.doc,S.docN,S.docI)}</div>`,nomPDF(a,k,x))}
  if(act==='pack'){const n=S.docN||0,R=calc(a),o=R.rows[n];if(!o)return;const pages=a.intervenants.filter(it=>o.lignes[it.id].cert).map(it=>docHTML('cert',n,it.id));
   if(a.intervenants.length>1)pages.push(docHTML('ecl',n));if(a.prix.type==='revision'){const its=a.intervenants.filter(it=>o.lignes[it.id].cert);if(its.length>1)its.forEach(it=>pages.push(docHTML('rev',n,it.id)));else pages.push(docHTML('rev',n))}if(a.prix.type==='actualisation')pages.push(docHTML('act',n));if(o.d.solde)pages.push(docHTML('dgd',n));
-  printHTML(pages.map(h=>`<div class="sheet">${h}</div>`).join(''))}
+  printHTML(pages.map(h=>`<div class="sheet">${h}</div>`).join(''),nomPDF(a,'pack',{n}))}
  if(act==='xlsx'){try{await exporterCertExcel(a,S.docN,S.docI)}catch(x){modal('Export impossible',`<p>${esc(x.message||x)}</p>`)}}
  if(act==='word'){const css=[...document.styleSheets[document.styleSheets.length-1].cssRules].map(r=>r.cssText).filter(t=>t.startsWith('.sheet')).join('\n');
   const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><style>@page{size:21cm 29.7cm;margin:1.2cm}${css}.sheet{width:auto;min-height:0;box-shadow:none;padding:0}</style></head><body><div class="sheet">${$('#sheet').innerHTML}</div></body></html>`;
@@ -3273,10 +3283,10 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  if(act==='osEdit'){S.osEdit=S.osEdit===b.dataset.id?null:b.dataset.id;render();return}
  if(act==='osDel'){const o=(a.os||[]).find(x=>x.id===b.dataset.id);if(o&&confirm(`Supprimer l’OS n° ${o.num} du registre ?`)){a.os.splice(a.os.indexOf(o),1);save();render()}return}
  if(act==='osAuto'){const o=a.os.find(x=>x.id===b.dataset.id);if(o){o.texteManuel=false;o.texte='';save();render()}return}
- if(act==='osDoc'){S.docOS=b.dataset.id;printHTML(`<div class="sheet">${docOS(a,a.os.find(x=>x.id===b.dataset.id))}</div>`);return}
+ if(act==='osDoc'){S.docOS=b.dataset.id;const o=a.os.find(x=>x.id===b.dataset.id);printHTML(`<div class="sheet">${docOS(a,o)}</div>`,nomPDF(a,'os',{o}));return}
  if(act==='osXlsx'){const id=b.dataset.id||S.docOS||(osTries(a.os||[]).pop()||{}).id;const o=(a.os||[]).find(x=>x.id===id);if(!o){toast('Aucun OS');return}try{await exporterOSExcel(a,o)}catch(x){modal('Export impossible',`<p>${esc(x.message||x)}</p>`)}return}
- if(act==='osDocCh'){printHTML(`<div class="sheet">${docOS(a,a.os[i])}</div>`);return}
- if(act==='pvDoc'){const k=b.dataset.k;const h=k==='pvr'?docPVR(a,+b.dataset.n||0):k==='pvl'?docPVL(a,+b.dataset.n):k==='pen'?docPen(a):docRegOS(a);printHTML(`<div class="sheet">${h}</div>`);return}
+ if(act==='osDocCh'){printHTML(`<div class="sheet">${docOS(a,a.os[i])}</div>`,nomPDF(a,'os',{o:a.os[i]}));return}
+ if(act==='pvDoc'){const k=b.dataset.k;const h=k==='pvr'?docPVR(a,+b.dataset.n||0):k==='pvl'?docPVL(a,+b.dataset.n):k==='pen'?docPen(a):docRegOS(a);printHTML(`<div class="sheet">${h}</div>`,nomPDF(a,k,{r:k==='pvr'?recs(a)[+b.dataset.n||0]:null}));return}
  if(act==='resAdd'){const R=recs(a)[recIdx(a)];R.reserves=R.reserves||[];R.reserves.push({texte:'',photos:[]});save();render();return}
  if(act==='resDel'){recs(a)[recIdx(a)].reserves.splice(+b.dataset.k,1);save();render();return}
  if(act==='recSel'){S.recI=+b.dataset.k;render();return}
