@@ -2078,7 +2078,7 @@ async function exporterCertExcel(a,n,id){const R=calc(a),o=R.rows[n];if(!o)retur
   dr=dr.replace(/(<!--TAMPON-->[\s\S]*?)<xdr:ext cx="\d+" cy="\d+"\/>/,`$1<xdr:ext cx="${cx}" cy="${cy}"/>`).replace(/(<!--TAMPON-->[\s\S]*?<a:xfrm>[\s\S]*?)<a:ext cx="\d+" cy="\d+"\/>/,`$1<a:ext cx="${cx}" cy="${cy}"/>`);files['xl/media/image3.png']=d64(stamp)}
  else dr=dr.replace(/<!--TAMPON-->[\s\S]*?<!--\/TAMPON-->/,'');
  files['xl/drawings/drawing1.xml']=dr;
- download(fname(`Certificat de paiement n°${l.cert} – ${it.nom} – ${a.nom}`)+'.xlsx',zipper(files),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');toast('Certificat exporté en Excel')}
+ download(nomPDF(a,'cert',{n,id:it.id})+'.xlsx',zipper(files),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');toast('Certificat exporté en Excel')}
 
 /* ---------- remplissage depuis l'AE, le CCAP et le RC ---------- */
 async function lireFichierTexte(f,prog){return /\.docx$/i.test(f.name)?await docxTexte(f):/\.doc$/i.test(f.name)?lireDoc(await f.arrayBuffer()):await texteDe(f,prog)}
@@ -2409,7 +2409,7 @@ $('#selAff').addEventListener('change',e=>{S.cur=e.target.value;render()});
 
 function download(name,data,type){const b=new Blob([data],{type});const u=URL.createObjectURL(b);const l=document.createElement('a');l.href=u;l.download=name;document.body.appendChild(l);l.click();setTimeout(()=>{URL.revokeObjectURL(u);l.remove()},500)}
 const fname=s=>s.replace(/[\\/:*?"<>|]+/g,'').trim().slice(0,80)||'affaire';
-const dossierDe=a=>((a.numDossier||'').trim()||((a.nom||'').match(/\b([A-Z]\d{3,4}[A-Z]?)\b/i)||[])[1]||'').toUpperCase();
+const dossierDe=a=>((a.numDossier||'').trim()||((String(a.code||'')+' '+(a.nom||'')).match(/\b([A-Z]\d{3,4}[A-Z]?)\b/i)||[])[1]||'').toUpperCase();
 const lotDe=a=>{const l=String(a.lot||'').trim();if(!l||/unique/i.test(l))return '';const m=l.match(/\d+/);return m?'LOT'+m[0]:''};
 function nomPDF(a,k,x){x=x||{};const base=[dossierDe(a),lotDe(a)].filter(Boolean);const d=a.decomptes[x.n!=null?x.n:S.docN||0]||{};
  const sit=()=>'Sit'+((String(d.num||'').match(/\d+/)||[''])[0])+(d.solde?'-Solde':'');
@@ -2464,7 +2464,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  if(act==='xlsx'){try{await exporterCertExcel(a,S.docN,S.docI)}catch(x){modal('Export impossible',`<p>${esc(x.message||x)}</p>`)}}
  if(act==='word'){const css=[...document.styleSheets[document.styleSheets.length-1].cssRules].map(r=>r.cssText).filter(t=>t.startsWith('.sheet')).join('\n');
   const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><style>@page{size:21cm 29.7cm;margin:1.2cm}${css}.sheet{width:auto;min-height:0;box-shadow:none;padding:0}</style></head><body><div class="sheet">${$('#sheet').innerHTML}</div></body></html>`;
-  const lab=DOCS.find(d=>d[0]===S.doc)[1];download(fname(`${lab} ${S.doc==='dgd'?'':'n° '+(a.decomptes[S.docN]||{}).num} – ${a.nom}`)+'.doc','﻿'+html,'application/msword');toast('Document Word téléchargé')}
+  const lab=DOCS.find(d=>d[0]===S.doc)[1];download((()=>{const k=S.doc,x={n:S.docN,id:k==='cert'?S.docI:k==='rev'?S.docRI:null};if(k==='os')x.o=osDe(a).find(y=>y.id===S.docOS)||osTries(a.os).pop();if(k==='pvr')x.r=recs(a)[Math.min(S.docR||0,recs(a).length-1)];return nomPDF(a,k,x)})()+'.doc','﻿'+html,'application/msword');toast('Document Word téléchargé')}
  if(act==='pdf'){importSituation(i)}
  if(act==='viser'){viserSituation(i)}
  if(act==='insee'){AUTO.essais.clear();indexInsee()}
@@ -3213,7 +3213,7 @@ document.addEventListener('change',e=>{if(e.target.classList&&e.target.classList
 
 /* ---- export Chorus Pro : situation visée + état de révision / actualisation + certificat (+ DGD) en un PDF ---- */
 const initialesDe=n=>String(n||'').replace(/^[A-Z]\.\s*/,m=>m[0]+' ').split(/[\s\-]+/).filter(w=>/^[A-Za-zÀ-ÿ]/.test(w)).map(w=>w[0].toUpperCase()).join('');
-const codeChantier=a=>((String(a.code||'')+' '+String(a.nom||'')).match(/\b(E\d{2,4})\b/i)||[])[1]||'';
+const codeChantier=a=>(a.numDossier||'').trim().toUpperCase()||((String(a.code||'')+' '+String(a.nom||'')).match(/\b(E\d{2,4})\b/i)||[])[1]||'';
 function nomChorus(a,d){const s=sigActif();const ini=(s&&(s.initiales||initialesDe(s.nom)))||initialesDe(a.moeNom)||'MOE';const lot=(a.codeLot||'').trim().toUpperCase().replace(/\s+/g,'');const avant=!!a.codeLotAvant;return [(codeChantier(a)||'E').toUpperCase(),avant?lot:'',ini,avant?'':lot,'SIT'+String(d.num).replace(/\D.*$/,'')+(d.solde?'-DGD':'')].filter(Boolean).join('-')}
 async function feuillesEnImages(html){const css=[...document.styleSheets].map(s=>{try{return [...s.cssRules].map(r=>r.cssText).join('\n')}catch(e){return ''}}).join('\n').replace(/:root/g,'.foroot');
  const box=document.createElement('div');box.style.cssText='position:fixed;left:-12000px;top:0;width:900px';box.innerHTML=`<div class="paperwrap"><div class="sheet">${html}</div></div>`;document.body.append(box);
@@ -3323,7 +3323,7 @@ async function exporterOSExcel(a,o){const bc=a.typeMarche==='bc';const files=awa
   dr=dr.replace(/<xdr:ext cx="\d+" cy="\d+"\/>/,`<xdr:ext cx="${cx}" cy="${cy}"/>`).replace(/<a:ext cx="\d+" cy="\d+"\/>/,`<a:ext cx="${cx}" cy="${cy}"/>`);files['xl/media/image1.png']=d64(stamp)}
  else dr=dr.replace(/<!--TAMPON-->[\s\S]*?<!--\/TAMPON-->/,'');
  files['xl/drawings/drawing1.xml']=dr;
- download(fname(`Ordre de service n°${o.num} – ${a.nom}`)+'.xlsx',zipper(files),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');toast('OS exporté en Excel')}
+ download(nomPDF(a,'os',{o})+'.xlsx',zipper(files),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');toast('OS exporté en Excel')}
 
 const KW=/(total|montant|situation|mois|cumul|pr[ée]c[ée]dent|ant[ée]rieur|h\.?\s?t|net|travaux)/i;
 
