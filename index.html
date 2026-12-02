@@ -1531,7 +1531,7 @@ if(S.v<3)S.v=3;
 const A=()=>S.affaires.find(a=>a.id===S.cur)||S.affaires[0];
 function sansVisa(){const {visa,...r}=S;return JSON.stringify(r)}
 function save(){try{localStorage.setItem(KEY,sansVisa())}catch(e){}partPlanifier();sauvPlanifier()}
-function visaSave(){try{idb('readwrite',st=>st.put(JSON.parse(JSON.stringify(S.visa||{})),'visa'))}catch(e){}}
+function visaSave(){try{idb('readwrite',st=>st.put(JSON.parse(JSON.stringify(S.visa||{})),'visa'))}catch(e){}if(typeof TAMP!=='undefined'&&TAMP.dir&&TAMP.etat==='ok'){clearTimeout(TAMP.ecr);TAMP.ecr=setTimeout(()=>tampEcrire(),800)}}
 /* signataires : plusieurs variantes de tampon signé et de « Vu » */
 function visaNorm(){const V=S.visa=S.visa||{};V.sign=V.sign||[];
  if(V.stamp||V.paraphe){V.sign.push({id:uid(),nom:'',fonction:'',tampons:V.stamp?[V.stamp]:[],vus:V.paraphe?[V.paraphe]:[]});delete V.stamp;delete V.paraphe}
@@ -2004,9 +2004,35 @@ function docObs(a,R,n){const d=a.decomptes[n];const it=a.intervenants.find(i=>i.
  <div class="sig"><div></div>${sigMoe(a,today())}</div>`}
 
 document.addEventListener('toggle',e=>{if(e.target.id==='visaCard')S.visaOuvert=e.target.open},true);
+/* ---------- dossier des tampons et signatures sur le poste (un sous-dossier par signataire) ---------- */
+const TAMP={dir:null,etat:'',ecr:null};
+const sousDossierSig=x=>(((x.initiales||initialesDe(x.nom||''))+' - '+(x.nom||'signataire')).replace(/[\\/:*?"<>|]/g,'').trim());
+async function tampLire(muet){const h=TAMP.dir;if(!h)return;const V=visaNorm();let n=0;const lireUrl=f=>new Promise(r=>{const R=new FileReader();R.onload=()=>r(R.result);R.readAsDataURL(f)});
+ for await(const [nom,e] of h.entries()){
+  if(e.kind==='file'&&/dateur|re[çc]u/i.test(nom)&&/\.(png|jpe?g|gif|webp)$/i.test(nom)){V.dateur=await lireUrl(await e.getFile());n++;continue}
+  if(e.kind!=='directory')continue;const k=nom.toUpperCase();const ini=(k.split(/\s*-\s*/)[0]||'').trim();
+  let sg=V.sign.find(x=>(x.initiales||'').toUpperCase()===ini)||V.sign.find(x=>x.nom&&normNom(nom).includes(normNom(x.nom).split(' ').pop()));
+  const F=[];for await(const [fn,fe] of e.entries())if(fe.kind==='file'&&/\.(png|jpe?g|gif|webp)$/i.test(fn))F.push([fn,fe]);if(!F.length)continue;F.sort((p,q)=>p[0].localeCompare(q[0],'fr',{numeric:true}));
+  if(!sg){sg={id:uid(),nom:nom.replace(/^[A-Z]{2,4}\s*-\s*/,''),initiales:ini.length<=4?ini:'',fonction:'',tampons:[],vus:[]};V.sign.push(sg)}
+  const T=[],U=[];for(const [fn,fe] of F){const u=await lireUrl(await fe.getFile());if(/dateur|re[çc]u/i.test(fn))V.dateur=u;else if(/^vu|paraphe|visa/i.test(fn))U.push(u);else T.push(u);n++}
+  if(T.length)sg.tampons=T;if(U.length)sg.vus=U}
+ if(n){V.apposer=true;try{idb('readwrite',st=>st.put(JSON.parse(JSON.stringify(V)),'visa'))}catch(e){}}TAMP.etat='ok';if(!muet)toast(n+' image'+(n>1?'s':'')+' chargée'+(n>1?'s':'')+' depuis « '+h.name+' »');render()}
+async function tampEcrire(){const h=TAMP.dir;if(!h||TAMP.etat!=='ok')return;const V=visaNorm();const blob=u=>fetch(u).then(r=>r.blob());
+ try{for(const x of V.sign){if(!(x.tampons.length||x.vus.length))continue;const d=await h.getDirectoryHandle(sousDossierSig(x),{create:true});const garder=new Set();
+   const ecr=async(n,u)=>{garder.add(n);const f=await d.getFileHandle(n,{create:true});const w=await f.createWritable();await w.write(await blob(u));await w.close()};
+   for(const [k,u] of x.tampons.entries())await ecr(`tampon-${k+1}.png`,u);for(const [k,u] of x.vus.entries())await ecr(`vu-${k+1}.png`,u);
+   for await(const [fn] of d.entries())if(/^(tampon|vu)-\d+\.png$/i.test(fn)&&!garder.has(fn))await d.removeEntry(fn)}
+  if(V.dateur){const f=await h.getFileHandle('dateur.png',{create:true});const w=await f.createWritable();await w.write(await blob(V.dateur));await w.close()}}catch(e){toast('Écriture dans le dossier des tampons impossible : '+(e.message||e))}}
+async function tampChoisir(){if(!window.showDirectoryPicker){toast('Utilise Chrome ou Edge pour le dossier des tampons');return}
+ try{const h=await showDirectoryPicker({id:'ellipse-tampons',mode:'readwrite',startIn:'documents'});TAMP.dir=h;TAMP.etat='ok';try{await idb('readwrite',st=>st.put(h,'tampDir'))}catch(e){}
+  let vide=true;for await(const [n,e] of h.entries()){if(e.kind==='directory'||/\.png$/i.test(n)){vide=false;break}}
+  if(vide)await tampEcrire();else await tampLire();await tampEcrire();render();toast('Dossier des tampons : « '+h.name+' »')}catch(e){}}
+async function tampReconnecter(){const h=TAMP.dir;if(!h)return tampChoisir();try{const p=await h.requestPermission({mode:'readwrite'});if(p==='granted'){TAMP.etat='ok';await tampLire()}}catch(e){tampChoisir()}}
+(async()=>{try{const h=await idb('readonly',st=>st.get('tampDir'));if(!h)return;TAMP.dir=h;const p=await h.queryPermission({mode:'readwrite'});if(p==='granted'){TAMP.etat='ok';await tampLire(true)}else{TAMP.etat='prompt';render()}}catch(e){}})();
 function carteVisa(){const V=visaNorm();const s=sigActif();const im=(u,h,del)=>{const [kd,jj]=(del||'').split('|');const enc=s&&(kd==='tampons'||kd==='vus')?encreVar(s,kd,+jj):'';return `<span style="position:relative;display:inline-block;margin:3px;vertical-align:top;text-align:center"><img src="${u}" alt="" style="height:${h}px;background:#fff;border:1px solid var(--line);border-radius:6px;display:block${enc&&enc!==stylo()&&enc!=='?'?';opacity:.35':''}">${enc?`<button class="btn sm" style="min-height:22px;padding:0 8px;font-size:11px;margin-top:2px;color:${enc==='noir'?'#111':'#1d4ed8'}" data-a="encTog" data-k="${del}" title="Couleur du stylo détectée : cliquer pour corriger">stylo ${enc==='?'?'…':enc}</button>`:''}${del?`<button class="btn sm del" style="position:absolute;top:-6px;right:-6px;min-height:22px;padding:0 6px;font-size:11px" data-a="visaImgDel" data-k="${del}" title="Retirer">×</button>`:''}</span>`};
  return `<details id="visaCard" class="card" style="margin-bottom:16px" ${S.visaOuvert||!(s&&s.tampons.length)?'open':''}><summary style="cursor:pointer;font-weight:600">Tampons et signatures ${s&&s.tampons.length?`<span class="pill ok">${esc(s.nom||'signataire')} — ${s.tampons.length} variante${s.tampons.length>1?'s':''}</span>`:'<span class="pill">à charger une fois</span>'}</summary>
- <p class="hint" style="margin:10px 0">Un jeu par signataire : plusieurs variantes de tampon signé (le logiciel les alterne d'une page à l'autre, légèrement tournées, comme un tampon à la main) et un ou plusieurs « Vu ». Les images restent sur ce poste : elles ne vont ni dans les sauvegardes ni dans le dossier partagé.</p>
+ <div style="background:#f6f7fb;border-radius:8px;padding:8px 10px;margin:10px 0">${TAMP.dir?`<b>Dossier des tampons :</b> « ${esc(TAMP.dir.name)} » ${TAMP.etat==='ok'?'<span class="pill ok">relié</span> <span class="hint" style="margin:0">les images de chaque signataire y sont enregistrées (un sous-dossier par signataire) et rechargées à chaque ouverture</span>':'<span class="pill warn">à reconnecter</span>'} <button class="btn sm${TAMP.etat==='ok'?'':' pri'}" data-a="tampRecharger">${TAMP.etat==='ok'?'Recharger depuis le dossier':'Reconnecter le dossier'}</button> <button class="btn sm" data-a="tampChoisir">Changer de dossier</button>`:`<b>Dossier des tampons</b> <span class="hint" style="margin:0">— choisis une fois le dossier (par exemple un dossier « Tampons » créé à côté du logiciel, dans le dossier partagé) : le logiciel y range les images de Grégory et de Didier dans un sous-dossier chacun (« GMG - … », « DM - … ») et les recharge tout seul à chaque ouverture, sur chaque poste qui a choisi ce dossier.</span> <button class="btn sm pri" data-a="tampChoisir">Choisir le dossier des tampons</button>`}</div>
+ <p class="hint" style="margin:10px 0">Un jeu par signataire : plusieurs variantes de tampon signé (le logiciel les alterne d'une page à l'autre, légèrement tournées, comme un tampon à la main) et un ou plusieurs « Vu ». Les images ne vont jamais dans les sauvegardes des affaires ; elles ne sont copiées que dans le « dossier des tampons » s’il est choisi ci-dessus.</p>
  <div class="row" style="gap:8px;margin-bottom:10px">${V.sign.map(x=>`<label class="pdfl" style="cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:6px 10px"><input type="radio" name="sigAct" data-sig="${x.id}" ${x.id===(sigActif()||{}).id?'checked':''}> ${esc(x.nom||'Sans nom')}</label>`).join('')}
   <button class="btn sm" data-a="sigAdd">+ Signataire</button><label class="btn sm" style="display:inline-flex;align-items:center">Importer un jeu de tampons (.json)<input type="file" id="fSig" accept=".json" hidden></label></div>
  ${s?`<div class="grid"><label class="f">Nom imprimé sous la signature<input id="sigNom" value="${esc(s.nom)}" placeholder="Nom imprimé"></label><label class="f">Fonction<input id="sigFct" value="${esc(s.fonction)}" placeholder="Fonction"></label><label class="f">Initiales (export Chorus Pro)<input id="sigIni" value="${esc(s.initiales||initialesDe(s.nom))}" placeholder="" style="max-width:120px"></label></div>
@@ -2414,6 +2440,8 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  if(act==='bpuVerif'){bpuVerif(a,i);return}
  if(act==='intDel'){const [x,k]=b.dataset.k.split('|');const o=a.os[+x];o.intemp.splice(+k,1);o.proJ=(o.intemp||[]).length||'';render();return}
  if(act==='intAdd'){const x=+b.dataset.k;const v=($('#intAdd'+x)||{}).value;if(!v)return;const o=a.os[x];o.intemp=o.intemp||[];if(!o.intemp.some(y=>y.date===v))o.intemp.push({date:v});o.intemp.sort((p,q)=>p.date<q.date?-1:1);o.proJ=o.intemp.length;render();return}
+ if(act==='tampChoisir'){tampChoisir();return}
+ if(act==='tampRecharger'){tampReconnecter();return}
  if(act==='normCoef'){const w=poidsT(a.prix);a.prix.termes.forEach((k,i)=>k.coef=w[i]);render();return}
  if(act==='addD'){const l=a.decomptes[a.decomptes.length-1];a.decomptes.push({id:uid(),num:String(a.decomptes.length+1),mois:l?addMonths(l.mois,1):today().slice(0,7),date:today(),solde:false,idx:{},montants:{},penalites:''});render();scrollTo(0,document.body.scrollHeight)}
  if(act==='delD'){if(b.dataset.ok){a.decomptes.splice(i,1);render()}else{b.dataset.ok=1;b.textContent='Confirmer'}}
