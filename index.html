@@ -1037,7 +1037,25 @@ function listeJours(dates, zero = true) { const G = []; [...dates].sort().forEac
 /* inverse : « 27,28/01/2026, 5,10 et 19/02/2026 » → dates ISO */
 function joursListe(s) { const out = []; String(s).replace(/\bet\b/g, ',').split(/(\/\d{1,2}\/\d{4})/).reduce((acc, part, i, arr) => { if (i % 2 === 1) { const [, m, y] = part.split('/'); acc.forEach(j => out.push(`${y}-${m.padStart(2, '0')}-${String(j).padStart(2, '0')}`)); return []; } return part.split(/[,\s]+/).filter(x => /^\d{1,2}$/.test(x)).map(Number); }, []); return out; }
 /* jours d'intempérie et congés relevés dans un compte rendu de chantier */
+function serialDate(v) { if (typeof v === 'number' && v > 20000 && v < 80000) { const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 864e5); return d.toISOString().slice(0, 10); }
+  const m = String(v || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; const n = String(v || '').match(/^(\d{4}-\d{2}-\d{2})/); return n ? n[1] : ''; }
+/* tableau Excel « jours d'intempérie » (colonnes Date / Phénomène / Compté) */
+function lireIntemperiesTableau(lignes) {
+  const R = lignes.filter(Array.isArray); if (!R.length) return null; const res = { jours: [], conges: [], stations: '', arrete: '', tableau: true }; let ok = false;
+  const low = x => String(x == null ? '' : x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  for (let k = 0; k < R.length; k++) { const h = R[k].map(low); const cD = h.findIndex(x => x === 'date'), cP = h.findIndex(x => /^phenom/.test(x)), cC = h.findIndex(x => /^compte$/.test(x));
+    if (cD < 0 || cP < 0) continue; ok = true;
+    for (let j = k + 1; j < R.length; j++) { const r = R[j] || []; const d = serialDate(r[cD]); if (!d) { if (!r.some(x => x != null && x !== '')) break; continue; }
+      const ph = String(r[cP] == null ? '' : r[cP]).trim(); if (!ph) continue; const c = cC >= 0 ? low(r[cC]) : 'oui';
+      const wd = new Date(d + 'T12:00:00Z').getUTCDay(); const ouvre = wd > 0 && wd < 6 && !/^non/.test(c);
+      if (!res.jours.some(x => x.date === d)) res.jours.push({ date: d, phen: ph, ouvre, note: /^non/.test(c) ? String(r[cC]) : '' }); } }
+  if (!ok) return null;
+  const T = R.map(r => r.filter(x => x != null && x !== '').join(' ')).join('\n');
+  const ar = T.match(/jusqu.au (\d{1,2}\/\d{1,2}\/\d{4})/i); if (ar) res.arrete = serialDate(ar[1]);
+  const iS = R.findIndex(r => low(r[0]) === 'station' && /source/.test(low(r[1]))); if (iS >= 0) { const st = []; for (let j = iS + 1; j < R.length && R[j] && R[j][0]; j++) st.push(String(R[j][0]).replace(/\s*\(.*?\)\s*/g, '').trim()); if (st.length) res.stations = st.length > 1 ? st.slice(0, -1).join(', ') + ' et ' + st[st.length - 1] : st[0]; }
+  res.jours.sort((p, q) => p.date < q.date ? -1 : 1); return res; }
 function lireIntemperiesCR(lignes) {
+  const X = lireIntemperiesTableau(lignes);
   const L = lignes.map(l => Array.isArray(l) ? l.filter(x => x !== '' && x != null).join(' ') : String(l)).join('\n').split('\n').map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const res = { jours: [], conges: [], stations: '', arrete: '' }; const i0 = L.findIndex(l => /intemp[ée]ries?/i.test(l));
   if (i0 >= 0) for (let k = i0 + 1; k < Math.min(L.length, i0 + 400); k++) { const l = L[k];
@@ -1050,6 +1068,7 @@ function lireIntemperiesCR(lignes) {
   const T = L.join('\n'); let m; const reC = /cong[ée]s?[^.\n]{0,80}?du\s+(\d{1,2}\/\d{1,2}\/\d{4}|\d{1,2}\s+\w+\s+\d{4})\s+au\s+(\d{1,2}\/\d{1,2}\/\d{4}|\d{1,2}\s+\w+\s+\d{4})/gi;
   while ((m = reC.exec(T))) { const du = dateFr(m[1]), au = dateFr(m[2]); if (du && au && !res.conges.some(c => c.du === du)) res.conges.push({ du, au }); }
   const st = T.match(/stations?\s+m[ée]t[ée]os?[^:\n]*:\s*([^)\n]{3,60})/i); if (st) res.stations = st[1].trim();
+  if (X) { X.jours.forEach(x => { if (!res.jours.some(y => y.date === x.date)) res.jours.push(x); else Object.assign(res.jours.find(y => y.date === x.date), x); }); res.jours.sort((p, q) => p.date < q.date ? -1 : 1); res.stations = X.stations || res.stations; res.arrete = X.arrete || res.arrete; res.tableau = true; }
   return res; }
 function texteOS(o, e, opt = {}) {
   const D = s => { if (!s) return '…'; const [y, m, d] = s.split('-'); return (+d === 1 ? '1er' : +d) + ' ' + MOIS_FR[+m - 1] + ' ' + y; }; const L = [];
@@ -1072,7 +1091,7 @@ function texteOS(o, e, opt = {}) {
   if (e && e.fin) L.push(`(date de fin de travaux contractuelle au : ${e.fin.split('-').reverse().join('/')})`);
   return L.join('\n');
 }
-if (typeof module !== 'undefined') Object.assign(module.exports, { listeJours, joursListe, lireIntemperiesCR, calcOS, controleMoisOS, lireOS, lireGestionOS, texteOS, texteDelai, workday, edate, jISO, isoJ, nbJours });
+if (typeof module !== 'undefined') Object.assign(module.exports, { listeJours, joursListe, lireIntemperiesCR, lireIntemperiesTableau, calcOS, controleMoisOS, lireOS, lireGestionOS, texteOS, texteDelai, workday, edate, jISO, isoJ, nbJours });
 
 /* ===== Lecture d'un accostage / atterrissage et d'un devis (pour les avenants) ===== */
 const UNITES_AV = /^(u|un|ens|ensemble|f|ft|forfait|m|ml|mi|m2|m²|m3|m³|t|kg|h|j|l|lot|pce|pièce|pm)$/i;
@@ -2454,7 +2473,12 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  if(act==='neutDel'){const [x,k]=b.dataset.k.split('|');a.os[+x].neut.splice(+k,1);render();return}
  if(act==='bpuVerif'){bpuVerif(a,i);return}
  if(act==='intDel'){const [x,k]=b.dataset.k.split('|');const o=a.os[+x];o.intemp.splice(+k,1);o.proJ=(o.intemp||[]).length||'';render();return}
- if(act==='intAdd'){const x=+b.dataset.k;const v=($('#intAdd'+x)||{}).value;if(!v)return;const o=a.os[x];o.intemp=o.intemp||[];if(!o.intemp.some(y=>y.date===v))o.intemp.push({date:v});o.intemp.sort((p,q)=>p.date<q.date?-1:1);o.proJ=o.intemp.length;render();return}
+ if(act==='intAdd'){const x=+b.dataset.k;const v=($('#intAdd'+x)||{}).value;if(!v){toast('Choisis la date du jour d’intempérie');return}const ph=(($('#intPh'+x)||{}).value||'').trim();const o=a.os[x];o.intemp=o.intemp||[];
+  const K=joursDejaComptes(a,o),d=K.deja.get(v),nn=K.dansNeut(v),wd=new Date(v+'T12:00:00Z').getUTCDay();
+  if(d){modal('Jour déjà compté',`<p>Le ${dmy(v)} est déjà compté dans l’OS n°${esc(d)} : il n’est pas ajouté une seconde fois.</p>`);return}
+  if(nn&&!confirm(`Le ${dmy(v)} tombe dans la période neutralisée du ${dmy(nn.du)} au ${dmy(nn.au)} (OS n°${nn.num}) : il serait compté deux fois. L’ajouter quand même ?`))return;
+  if((wd===0||wd===6)&&!confirm(`Le ${dmy(v)} est un ${wd?'samedi':'dimanche'} : seuls les jours ouvrés comptent. L’ajouter quand même ?`))return;
+  const ex=o.intemp.find(y=>y.date===v);if(ex){if(ph)ex.phen=ph}else o.intemp.push({date:v,phen:ph});o.intemp.sort((p,q)=>p.date<q.date?-1:1);o.proJ=o.intemp.length;render();return}
  if(act==='tampChoisir'){tampChoisir();return}
  if(act==='tampRecharger'){tampReconnecter();return}
  if(act==='normCoef'){const w=poidsT(a.prix);a.prix.termes.forEach((k,i)=>k.coef=w[i]);render();return}
@@ -2920,14 +2944,17 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a="e
 document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.e3id){if(d.open)S.e3Ouvert=d.dataset.e3id;else if(S.e3Ouvert===d.dataset.e3id)S.e3Ouvert=null}},true);
 
 /* reprise des intempéries (et congés) d'un compte rendu de chantier dans un OS de prolongation */
+function joursDejaComptes(a,o){const deja=new Map(),neut=[];let sansListe=[];(a.os||[]).forEach(x=>{if(x===o)return;(x.intemp||[]).forEach(y=>deja.set(y.date,x.num));(x.neut||[]).forEach(n=>{if(n.du&&n.au)neut.push({...n,num:x.num})});if(+x.proJ>0&&!(x.intemp||[]).length)sansListe.push(x)});
+ const dansNeut=d=>neut.find(n=>d>=n.du&&d<=n.au);const recoupe=c=>neut.find(n=>c.du<=n.au&&c.au>=n.du);return {deja,dansNeut,recoupe,sansListe,neut}}
 async function osDepuisCR(a,i,f){const o=a.os[i];let L;try{L=await lignesFichier(f)}catch(e){if(!/scann/i.test(e.message||''))throw e;L=String(await texteDe(f,()=>{})).split('\n')}
  const R=lireIntemperiesCR(L);if(!R.jours.length&&!R.conges.length){modal('Compte rendu',`<p>Aucun jour d’intempérie ni période de congés trouvé dans « ${esc(f.name)} ».</p>`);return}
- const deja=new Map();a.os.forEach(x=>{if(x!==o)(x.intemp||[]).forEach(y=>deja.set(y.date,x.num))});const lim=o.date||today();
- const ov=modal('Intempéries du compte rendu',`<p class="hint">${esc(f.name)}${R.arrete?' — relevés arrêtés au '+dmy(R.arrete):''}. Coche les jours à prendre en compte dans l’OS n°${esc(o.num)} : seuls les jours ouvrés comptent ; les jours déjà repris dans un autre OS sont décochés.</p>
-  ${R.jours.map((x,k)=>{const d=deja.get(x.date);const ok=x.ouvre&&!d&&x.date<=lim&&!(o.intemp||[]).some(y=>y.date===x.date);return `<label class="pdfl" style="cursor:pointer"><input type="checkbox" data-crj="${k}"${ok||(o.intemp||[]).some(y=>y.date===x.date)?' checked':''}><span class="tx">${dmy(x.date)} – ${esc(x.phen||'')}${!x.ouvre?' <span class="pill">non ouvré</span>':''}${d?` <span class="pill">déjà dans l’OS n°${esc(d)}</span>`:''}${x.date>lim?' <span class="pill">après la date de l’OS</span>':''}</span></label>`}).join('')}
-  ${R.conges.length?`<p style="margin:10px 0 4px"><b>Congés</b> (neutralisés, jours calendaires)</p>${R.conges.map((c,k)=>`<label class="pdfl" style="cursor:pointer"><input type="checkbox" data-crc="${k}" checked><span class="tx">du ${dmy(c.du)} au ${dmy(c.au)}</span></label>`).join('')}`:''}
+ const K=joursDejaComptes(a,o),deja=K.deja;const lim=o.date||today();const ici=new Set((o.intemp||[]).map(y=>y.date));const nOv=(o.neut||[]);
+ const ov=modal('Intempéries du compte rendu',`<p class="hint">${esc(f.name)}${R.arrete?' — relevés arrêtés au '+dmy(R.arrete):''}. Coche les jours à prendre en compte dans l’OS n°${esc(o.num)} : seuls les jours ouvrés comptent ; les jours déjà repris dans un autre OS ou tombant dans une période neutralisée (congés…) sont décochés, pour ne jamais être comptés deux fois. Les jours déjà saisis dans cet OS sont conservés.</p>
+  ${K.sansListe.length?`<p class="hint" style="color:#b45309">⚠ ${K.sansListe.map(x=>`l’OS n°${esc(x.num)} compte ${x.proJ} jour(s) d’intempérie sans dates détaillées`).join(', ')} : vérifie qu’ils ne recoupent pas ces jours (ou saisis leurs dates dans cet OS).</p>`:''}
+  ${R.jours.map((x,k)=>{const d=deja.get(x.date);const nn=K.dansNeut(x.date)||nOv.find(n=>n.du&&n.au&&x.date>=n.du&&x.date<=n.au);const ok=x.ouvre&&!d&&!nn&&x.date<=lim;return `<label class="pdfl" style="cursor:pointer"><input type="checkbox" data-crj="${k}"${ok||ici.has(x.date)?' checked':''}><span class="tx">${dmy(x.date)} – ${esc(x.phen||'')}${ici.has(x.date)?' <span class="pill ok">déjà dans cet OS</span>':''}${!x.ouvre?` <span class="pill">${esc(x.note||'non ouvré')}</span>`:''}${d?` <span class="pill warn">déjà compté dans l’OS n°${esc(d)}</span>`:''}${nn?` <span class="pill warn">pendant la période neutralisée du ${dmy(nn.du)} au ${dmy(nn.au)}${nn.num?' (OS n°'+esc(nn.num)+')':''}</span>`:''}${x.date>lim?' <span class="pill">après la date de l’OS</span>':''}</span></label>`}).join('')}
+  ${R.conges.length?`<p style="margin:10px 0 4px"><b>Congés</b> (neutralisés, jours calendaires)</p>${R.conges.map((c,k)=>{const r=K.recoupe(c);const ici2=nOv.some(n=>n.du===c.du);return `<label class="pdfl" style="cursor:pointer"><input type="checkbox" data-crc="${k}"${r?'':' checked'}><span class="tx">du ${dmy(c.du)} au ${dmy(c.au)}${ici2?' <span class="pill ok">déjà dans cet OS</span>':''}${r?` <span class="pill warn">recoupe la période du ${dmy(r.du)} au ${dmy(r.au)} (OS n°${esc(r.num)})</span>`:''}</span></label>`}).join('')}`:''}
   ${R.stations?`<p class="hint">Stations météo : ${esc(R.stations)}</p>`:''}`,'<button class="btn pri" id="crOk">Reporter dans l’OS</button>');
- $('#crOk').onclick=()=>{const J=[...ov.querySelectorAll('[data-crj]:checked')].map(e=>R.jours[+e.dataset.crj]);o.intemp=J.map(x=>({date:x.date,phen:x.phen})).sort((p,q)=>p.date<q.date?-1:1);o.proJ=o.intemp.length||'';
+ $('#crOk').onclick=()=>{const J=[...ov.querySelectorAll('[data-crj]:checked')].map(e=>R.jours[+e.dataset.crj]);const lus=new Set(R.jours.map(x=>x.date));o.intemp=(o.intemp||[]).filter(y=>!lus.has(y.date)).concat(J.map(x=>({date:x.date,phen:x.phen}))).sort((p,q)=>p.date<q.date?-1:1);o.proJ=o.intemp.length||'';
   const C=[...ov.querySelectorAll('[data-crc]:checked')].map(e=>R.conges[+e.dataset.crc]);if(C.length){o.neut=o.neut||[];C.forEach(c=>{if(!o.neut.some(n=>n.du===c.du))o.neut.push({du:c.du,au:c.au,motif:'les congés annuels de l’entreprise'})})}
   if(R.stations&&!(a.osOpt||{}).stations){a.osOpt=a.osOpt||{};a.osOpt.stations=R.stations}o.texteManuel=false;save();closeModal();render();toast(`${o.intemp.length} jour(s) d’intempérie repris dans l’OS n°${o.num}`)}}
 /* mode chantier : signer les OS sur place */
@@ -2947,7 +2974,8 @@ function formOS(a,o){const i=a.os.indexOf(o),p=k=>'os.'+i+'.'+k;const t=o.type||
   return `<div class="f" style="grid-column:1/-1"><span>Périodes neutralisées (ajoutées au délai, jours calendaires inclus)</span>${N.map((x,k)=>{const nj=x.du&&x.au&&x.au>=x.du?Math.round((new Date(x.au)-new Date(x.du))/864e5)+1:0;return `<div class="row" style="gap:6px;flex-wrap:wrap;margin:3px 0">du <input type="date" data-p="${p('neut.'+k+'.du')}" data-re="1" value="${esc(x.du||'')}" aria-label="du"> au <input type="date" data-p="${p('neut.'+k+'.au')}" data-re="1" value="${esc(x.au||'')}" aria-label="au"> pour <input list="motNeut" data-p="${p('neut.'+k+'.motif')}" data-re="1" value="${esc(x.motif||'')}" placeholder="motif" style="flex:1;min-width:220px"> <b>${nj?nj+' j':''}</b> <button class="btn sm del" data-a="neutDel" data-k="${i}|${k}">×</button></div>`}).join('')}<datalist id="motNeut">${MOT.map(m=>`<option value="${esc(m)}">`).join('')}</datalist><button class="btn sm" data-a="neutAdd" data-k="${i}" style="align-self:flex-start">+ Période</button></div>`})():''}
  ${has('intemp')?(()=>{const IT=o.intemp||[];return `<div class="f" style="grid-column:1/-1"><span>Jours d’intempérie (jours ouvrés, ajoutés au délai)</span>
   ${IT.length?`<div class="row" style="gap:6px;flex-wrap:wrap;margin:4px 0">${IT.map((x,k)=>`<span class="pill">${dmy(x.date)}${x.phen?' – '+esc(x.phen):''} <button class="btn sm del" style="min-height:18px;padding:0 5px" data-a="intDel" data-k="${i}|${k}">×</button></span>`).join('')}</div><span class="hint" style="margin:0">${IT.length} jour${IT.length>1?'s':''} : ${esc(listeJours(IT.map(x=>x.date),(a.osOpt||{}).zeroJours!==false))}</span>`:''}
-  <span class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px"><label class="btn sm pri" style="display:inline-flex;align-items:center">Reprendre les intempéries / congés d’un compte rendu de chantier (Word, PDF)<input type="file" accept=".docx,.doc,.pdf" data-oscr="${i}" hidden></label><input type="date" id="intAdd${i}" aria-label="ajouter un jour"><button class="btn sm" data-a="intAdd" data-k="${i}">+ Jour</button></span>
+  <span class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px"><label class="btn sm pri" style="display:inline-flex;align-items:center">Reprendre les intempéries / congés d’un compte rendu de chantier ou d’un relevé « jours d’intempérie » (Word, PDF, Excel)<input type="file" accept=".docx,.doc,.pdf,.xlsx,.xls" data-oscr="${i}" hidden></label></span>
+  <span class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center"><span class="hint" style="margin:0">Ajouter un jour à la main :</span><input type="date" id="intAdd${i}" aria-label="jour d’intempérie"><input id="intPh${i}" list="motInt" placeholder="motif / phénomène (ex. pluie 18 mm, gel, neige…)" style="flex:1;min-width:240px"><datalist id="motInt"><option value="Pluie"><option value="Gel"><option value="Neige"><option value="Vent violent"><option value="Canicule"><option value="Sol détrempé (constat MOE)"></datalist><button class="btn sm" data-a="intAdd" data-k="${i}">+ Jour</button></span>
   <label class="row" style="gap:6px;margin-top:6px"><input type="checkbox" data-p="osOpt.zeroJours" data-re="1"${(a.osOpt||{}).zeroJours!==false?' checked':''}> écrire les jours avec le 0 (02, 04/06/2026)</label><label class="f" style="margin-top:6px">Stations météo de référence (texte de l’OS)<input data-p="osOpt.stations" data-re="1" value="${esc((a.osOpt||{}).stations||'')}" placeholder="ex. Faverges et Trept"></label></div>`})():''}
  ${has('motif')?F('Motif',p('motif'),{w2:1,re:1,ph:''}):''}
  <div style="grid-column:1/-1">${'<label class="f" style="margin:6px 0">Lieu de signature de l’entreprise (si signé sur site)<input data-p="'+'os.'+i+'.lieuEnt" data-re="1" value="'+esc(o.lieuEnt||'')+'" placeholder="'+esc(((a.osOpt||{}).lieuEnt||villeAdr((a.osOpt||{}).adresse)||'ville de l’entreprise')+' (par défaut)')+'"></label>'}${blocSignatures(a,o,i,'os.'+i).replace('elles se placent dans les cases du PV','elles se placent sur l’OS (MOE, visa du maître d’ouvrage, accusé de réception de l’entreprise)')}</div>
