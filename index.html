@@ -3592,7 +3592,6 @@ function viserSituation(n,fichier){const a=A(),d=a.decomptes[n];
     if(k===0&&V.dateur&&dateRecu){const dw=141.9,dh=95.16;const z=poser(dw,dh,width-dw/2-12*mm,height-dh/2-9*mm,{haut:true});if(z.sale)nonVides.push('dateur p.'+(k+1));const dx=z.x,dy=z.y,cx=dx+dw/2;
      if(hd){const r0=hd.height/hd.width,hh=Math.min(dh,dw*r0),ww=hh/r0;pg.drawImage(hd,{x:cx-ww/2,y:dy+(dh-hh)/2,width:ww,height:hh});
       const cy=dy+dh/2,[yy,mo,jj]=dateRecu.split('-'),t1='REÇU LE',t2=`${jj}/${mo}/${yy}`,bw2=Math.max(bold.widthOfTextAtSize(t2,15),bold.widthOfTextAtSize(t1,9))+5*mm;
-      pg.drawRectangle({x:cx-bw2/2,y:cy-8.2*mm,width:bw2,height:12.6*mm,color:rgb(1,1,1),opacity:0.82});
       pg.drawText(t1,{x:cx-bold.widthOfTextAtSize(t1,9)/2,y:cy+0.4*mm,size:9,font:bold,color:rgb(0,0,0)});pg.drawText(t2,{x:cx-bold.widthOfTextAtSize(t2,15)/2,y:cy-6.4*mm,size:15,font:bold,color:rgb(0,0,0)})}
      else dateurEllipse(pg,{x:dx,y:dy,w:dw,h:dh,date:dateRecu,font,bold,rgb,bleu,mm})}
     const pageMen=k===pMen&&V.mention&&men.length;
