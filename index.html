@@ -2542,7 +2542,7 @@ function dgdLignes(a,R){const ints=a.intervenants,tx=num(a.tva)/100,rev=(a.prix|
  return ints.map(it=>{const auto=it.type!=='titulaire'&&it.type!=='cot'&&!!it.autoliq;const L=[];
   if(it.type==='titulaire'&&num(a.avance)){const ah=num(a.avance),at=r2(ah*tx);L.push({k:'av',lab:'- avance forfaitaire',date:a.avanceDate||'',h:ah,tv:at,al:0,tt:r2(ah+at)})}
   R.rows.forEach(o=>{const l=o.lignes[it.id];if(!(l.base||l.rev||l.remb||l.autoliq))return;
-   L.push({k:'d:'+o.d.id,lab:`- décompte n°${numSit(o.d)} :`,date:o.d.date||'',h:l.base,tv:l.tvaBase,al:l.autoliq,tt:r2(l.base+l.tvaBase+l.autoliq),auto});
+   L.push({k:'d:'+o.d.id,lab:`- décompte n°${numSit(o.d)} :`,date:o.d.dateEmission||o.d.date||'',h:l.base,tv:l.tvaBase,al:l.autoliq,tt:r2(l.base+l.tvaBase+l.autoliq),auto});
    if(l.remb){const rt=-l.remb,rh=r2(rt/(1+tx));L.push({k:'r:'+o.d.id,lab:'résorption de l’avance forfaitaire',date:null,h:rh,tv:r2(rt-rh),al:0,tt:rt})}
    if(rev&&(!auto||l.rev))L.push({k:'v:'+o.d.id,lab:`révision des prix décompte n°${o.d.num}`,date:null,h:l.rev,tv:l.tvaRev,al:0,tt:r2(l.rev+l.tvaRev),auto:auto&&l.rev})});
   (D.aj[it.id]||[]).forEach(x=>L.push({k:'+:'+x.id,lab:x.lab||'',date:x.date||'',h:num(x.h),tv:num(x.tv),al:num(x.al),tt:num(x.tt),ajout:true}));
@@ -3527,7 +3527,7 @@ async function exporterChorus(n){const a=A(),d=a.decomptes[n];const R=calc(a);co
  <label class="row" style="gap:6px"><input type="checkbox" id="chSit" checked> Situation visée — ${vise?'<span class="pill ok">dernier visa enregistré</span>':'<span class="pill warn">pas encore visée sur ce poste</span>'} <label class="btn sm" style="display:inline-flex;align-items:center">${vise?'Autre fichier…':'Choisir la situation visée (PDF)…'}<input type="file" id="chFic" accept=".pdf" hidden></label> <span id="chFicN" class="hint" style="margin:0"></span></label>
  ${P.type!=='ferme'?`<label class="row" style="gap:6px"><input type="checkbox" id="chRev" checked> État de ${P.type==='actualisation'?'l’actualisation':'révision'} des prix</label>`:''}
  <label class="row" style="gap:6px"><input type="checkbox" id="chCert" checked> Certificat de paiement</label>
- <label class="row" style="gap:6px"><input type="checkbox" id="chDgd" ${d.solde?'checked':''}> Décompte général</label>`,`<button class="btn pri" id="chGo">Créer le PDF</button>`);
+ <label class="row" style="gap:6px"><input type="checkbox" id="chDgd"> Décompte général</label>`,`<button class="btn pri" id="chGo">Créer le PDF</button>`);
  $('#chLot').oninput=e=>{a.codeLot=e.target.value;$('#chNom').value=nomChorus(a,d)};$('#chLotPos').onchange=e=>{a.codeLotApres=!e.target.value;$('#chNom').value=nomChorus(a,d)};let fic=null;$('#chFic').onchange=e=>{fic=e.target.files[0];$('#chFicN').textContent=fic?fic.name:''};
  $('#chGo').onclick=async()=>{const b=$('#chGo');b.disabled=true;b.textContent='Assemblage…';
   try{a.ordreChorus=$('#chOrd').value;save();await loadJS('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js');const {PDFDocument}=PDFLib;const out=await PDFDocument.create();
