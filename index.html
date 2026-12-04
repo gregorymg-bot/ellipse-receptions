@@ -2134,7 +2134,7 @@ async function exporterCertExcel(a,n,id){const R=calc(a),o=R.rows[n];if(!o)retur
    if(MM){const avM=r2(MM.avenants.reduce((x,y)=>x+y.ht,0));return {F13:'Montant H.T des travaux Tranche Ferme'+sfx+' :',L13:MM.tf,F14:MM.to?'Montant H.T des travaux tranches optionnelles affermies'+sfx+' :':null,L14:MM.to||null,F15:(avM||sx)?'Avenants'+(sx?' et sous-traités (en moins)':'')+sfx+' :':null,L15:r2(avM-(G?sx:sumST))||null}}
    if(it.type==='cot')return {L13:num(it.montant),L14:null,L15:sx?-sx:null};
    return {L13:T?num(a.montantMarche):num(it.montant),L14:null,L15:T&&r2(num(a.avenants)-sumST)?r2(num(a.avenants)-sumST):null}})(),
-  C17:d.solde?numSit(d):isNaN(+d.num)?d.num:+d.num,E17:serieExcel(d.dateEmission),I17:serieExcel(d.dateReception),B18:'CERTIFICAT DE PAIEMENT N°'+(l.cert||''),
+  C17:d.solde?numSit(d):isNaN(+d.num)?d.num:+d.num,E17:serieExcel(d.dateEmission),I17:serieExcel(d.dateReception),B18:'CERTIFICAT DE PAIEMENT N°'+numCert(l,d),
   J20:T?num(a.avance):0,N20:T&&num(a.avance)?'O':'N',N21:'N',J25:c.base,L25:p.base,J28:c.revPaye,L28:p.revPaye,J30:0,L30:0,L36:p.rg,N36:num(a.rg)?'O':'N',L38:p.remb,
   J43:c.pen||null,L43:p.pen||null,M43:l.pen||null,C49:it.iban||'',I49:it.bic||'',C50:it.banque||'',D52:`à ${a.moeLieu}, le ${dl(d.date)}`,D54:signFonction(a),D55:signNom(a)};
  Object.entries(v).forEach(([k,val])=>{x=ecrireCellule(x,k,val)});
@@ -2246,7 +2246,7 @@ function docCertI(a,R,n,id){const o=R.rows[n];if(!o)return '<p>Aucun décompte.<
   <tr><td colspan="5" style="padding-top:3mm">MONTANT DE LA DÉPENSE <b><u>H.T</u></b> AUTORISÉE :</td><td class="v" style="border-top:1px solid #000;padding-top:3mm"><b>${eu(dep)}</b></td></tr>
   <tr><td style="white-space:nowrap">Situation N° : <b style="margin-left:3mm">${esc(numSit(d))}</b></td><td>émise le : ${dc(d.dateEmission)}</td><td colspan="2" style="text-align:center">reçue le : <b>${dc(d.dateReception)}</b></td><td colspan="2" style="text-align:right">à payer avt le : <b>${dc(ech)}</b></td></tr>
  </table>
- <div class="ttl">CERTIFICAT DE PAIEMENT N°${l.cert||'—'}</div>
+ <div class="ttl">CERTIFICAT DE PAIEMENT N°${numCert(l,d)||'—'}</div>
  <table class="gr">
   <tr><td class="lt"></td><td class="lb" colspan="2" style="border:0"></td><td class="hy">Montant<br>H.T.</td><td class="hy">T.V.A.</td><td class="hy">Montant<br>T.T.C.</td></tr>
   ${avTr?ln('a',`- AVANCE FORFAITAIRE ${tauxAv(avTF,MM.tf)}% TF - H.T.…………(pour mémoire*)`,'',cells([avTF,r2(avTF*tx),r2(avTF*(1+tx))]))+ln('a',avTO?`- AVANCE FORFAITAIRE ${tauxAv(avTO,MM.to)}% ${etOav} - H.T.……(pour mémoire*)`:'<s>- AVANCE FORFAITAIRE TO - H.T. (pour mémoire*)</s>','',cells([avTO,r2(avTO*tx),r2(avTO*(1+tx))])):`${ln('a',avOn?'- AVANCE FORFAITAIRE H.T.':'<s>- AVANCE FORFAITAIRE 5% TF - H.T. (pour mémoire*)</s>','',cells([avHT,avTVA,r2(avHT+avTVA)]))}
@@ -2383,7 +2383,7 @@ function dgdLignes(a,R){const ints=a.intervenants,tx=num(a.tva)/100,rev=(a.prix|
  return ints.map(it=>{const auto=it.type!=='titulaire'&&it.type!=='cot'&&!!it.autoliq;const L=[];
   if(it.type==='titulaire'&&num(a.avance)){const ah=num(a.avance),at=r2(ah*tx);L.push({k:'av',lab:'- avance forfaitaire',date:a.avanceDate||'',h:ah,tv:at,al:0,tt:r2(ah+at)})}
   R.rows.forEach(o=>{const l=o.lignes[it.id];if(!(l.base||l.rev||l.remb||l.autoliq))return;
-   L.push({k:'d:'+o.d.id,lab:`- décompte n°${o.d.num}${o.d.solde&&!/solde/i.test(o.d.num)?' et solde':''} :`,date:o.d.date||'',h:l.base,tv:l.tvaBase,al:l.autoliq,tt:r2(l.base+l.tvaBase+l.autoliq),auto});
+   L.push({k:'d:'+o.d.id,lab:`- décompte n°${numSit(o.d)} :`,date:o.d.date||'',h:l.base,tv:l.tvaBase,al:l.autoliq,tt:r2(l.base+l.tvaBase+l.autoliq),auto});
    if(l.remb){const rt=-l.remb,rh=r2(rt/(1+tx));L.push({k:'r:'+o.d.id,lab:'résorption de l’avance forfaitaire',date:null,h:rh,tv:r2(rt-rh),al:0,tt:rt})}
    if(rev&&(!auto||l.rev))L.push({k:'v:'+o.d.id,lab:`révision des prix décompte n°${o.d.num}`,date:null,h:l.rev,tv:l.tvaRev,al:0,tt:r2(l.rev+l.tvaRev),auto:auto&&l.rev})});
   (D.aj[it.id]||[]).forEach(x=>L.push({k:'+:'+x.id,lab:x.lab||'',date:x.date||'',h:num(x.h),tv:num(x.tv),al:num(x.al),tt:num(x.tt),ajout:true}));
@@ -2586,8 +2586,9 @@ const trDe=a=>a.tranches=a.tranches||[];
 const estFerme=t=>t.k==='TF'||/ferme/i.test(t.nom||'');
 const parseDel=s=>{s=String(s||'').toLowerCase();const n=parseFloat(s.replace(',','.'))||0;return /mois/.test(s)?{m:n}:/sem/.test(s)?{s:n}:/ouvr/.test(s)?{j:n}:/jour/.test(s)?{c:n}:{}};
 function trEtat(a){const os=a.os||[];return trDe(a).map(t=>{const o=os.find(x=>(x.aff||[]).includes(t.id));return {t,ferme:estFerme(t),aff:estFerme(t)||!!t.affermie||!!o,os:o}})}
-/* « 6 et solde » : libellé de la situation de solde */
-const numSit=d=>d?String(d.num||'')+(d.solde&&!/solde/i.test(String(d.num||''))?' et solde':''):'';
+/* situation de solde : « 6 et final » ; certificat : « N°6 et solde » */
+const numSit=d=>d?String(d.num||'').replace(/\s+et\s+solde\b/i,'')+(d.solde&&!/final/i.test(String(d.num||''))?' et final':''):'';
+const numCert=(l,d)=>String((l&&l.cert)||'')+(d&&d.solde&&l&&l.cert?' ET SOLDE':'');
 const montantInitial=a=>trDe(a).length&&num(a.montantTotal)?num(a.montantTotal):num(a.montantMarche);
 function montantEngage(a){const T=trEtat(a);return T.length?r2(T.filter(x=>x.aff).reduce((s,x)=>s+num(x.t.montant),0)):num(a.montantMarche)}
 const membres=a=>a.intervenants.filter(i=>i.type==='titulaire'||i.type==='cot');
@@ -3569,12 +3570,16 @@ function viserSituation(n,fichier){const a=A(),d=a.decomptes[n];
    const font=await doc.embedFont(StandardFonts.Helvetica),bold=await doc.embedFont(StandardFonts.HelveticaBold);const mm=2.8346;const W=V.taille*mm;const pos=V.pos;
    const bleu=rgb(0.13,0.24,0.62);const pages=doc.getPages();
    let pMen=pages.length-1,yMen=null,menDeja=false;
+   /* montants recherchés : ceux du mois (poids 3 : HT, TVA, TTC de l'acompte) puis les cumuls (poids 1) */
+   const cles=(()=>{const RR=calc(a).rows||[],o=RR[n],pr=RR[n-1];const M=new Map();const F=['base','ht','tva','tvaBase','brut','net'];
+    if(o&&o.lignes)Object.entries(o.lignes).forEach(([id,l])=>{const q=pr&&pr.lignes&&pr.lignes[id]||{};F.forEach(f=>{const v=l&&l[f];if(typeof v!=='number')return;const dm=Math.abs(r2(v-(+q[f]||0)));if(dm>=20)M.set(dm.toFixed(2),3);if(Math.abs(v)>=20&&!M.has(Math.abs(v).toFixed(2)))M.set(Math.abs(v).toFixed(2),1)})});return [...M]})();
+   const aMontant=txt=>{const t=txt.replace(/[\s\u00a0\u202f€]/g,'').replace(/(\d),(\d{2})(?!\d)/g,'$1.$2');return cles.reduce((s2,[c,w])=>s2+(new RegExp('(^|[^\\d.])'+c.replace('.','\\.')+'($|[^\\d])').test(t)?w:0),0)};
    if(V.mention&&men.length){try{const pj=await pdfOuvrir(f);let best=null;const info={};
      for(let k=1;k<=pj.numPages;k++){const tc=await(await pj.getPage(k)).getTextContent();const L={};tc.items.forEach(it=>{if(!it.str||!it.str.trim())return;const y=Math.round(it.transform[5]);(L[y]=L[y]||[]).push(it.str)});
       const lignes=Object.entries(L).map(([y,s])=>({y:+y,t:s.join(' ')}));const txt=lignes.map(l=>l.t).join('\n');
-      const sc=(/r[ée]capitulatif/i.test(txt)?3:0)+(/total\s*t\.?\s*t\.?\s*c|net\s*[àa]\s*payer|montant\s*t\.?t\.?c/i.test(txt)?2:0);
+      const nm=aMontant(txt);const sc=(nm?10+nm*2:0)+(/\bfacture\b/i.test(txt)&&nm?4:0)+(/r[ée]capitulatif/i.test(txt)?3:0)+(/total\s*t\.?\s*t\.?\s*c|net\s*[àa]\s*payer|montant\s*t\.?t\.?c/i.test(txt)?2:0);
       info[k]={y:(()=>{const tots=lignes.filter(l=>/total|net\s*[àa]\s*payer|t\.?t\.?c/i.test(l.t));return tots.length?Math.min(...tots.map(l=>l.y)):null})(),deja:/vu et v[ée]rifi|bon pour r[èe]glement/i.test(txt)};
-      if(sc&&(!best||sc>best.sc||(sc===best.sc&&k>best.k))){const tots=lignes.filter(l=>/total|net\s*[àa]\s*payer|t\.?t\.?c/i.test(l.t));best={k,sc,y:tots.length?Math.min(...tots.map(l=>l.y)):null,deja:/vu et v[ée]rifi|bon pour r[èe]glement/i.test(txt)}}}
+      if(sc&&(!best||sc>best.sc||(sc===best.sc&&k>best.k&&!nm))){const tots=lignes.filter(l=>/total|net\s*[àa]\s*payer|t\.?t\.?c/i.test(l.t));best={k,sc,y:tots.length?Math.min(...tots.map(l=>l.y)):null,deja:/vu et v[ée]rifi|bon pour r[èe]glement/i.test(txt)}}}
      if(pageForcee&&pageForcee<=pj.numPages){const i=info[pageForcee]||{};pMen=pageForcee-1;yMen=i.y??null;menDeja=!!i.deja}
      else if(best){pMen=best.k-1;yMen=best.y;menDeja=best.deja}}catch(e){if(pageForcee&&pageForcee<=pages.length)pMen=pageForcee-1}}
    /* zones blanches de chaque page : rendu du PDF, puis recherche d'emplacements sans texte ni trait */
@@ -3585,7 +3590,10 @@ function viserSituation(n,fichier){const a=A(),d=a.decomptes[n];
     const poser=(w,h,ax,ay,opt={})=>placerBlanc(g,width,height,w,h,ax,ay,pris,opt);
     // tampon dateur « REÇU LE » (1re page, en haut à droite de préférence)
     if(k===0&&V.dateur&&dateRecu){const dw=141.9,dh=95.16;const z=poser(dw,dh,width-dw/2-12*mm,height-dh/2-9*mm,{haut:true});if(z.sale)nonVides.push('dateur p.'+(k+1));const dx=z.x,dy=z.y,cx=dx+dw/2;
-     if(hd){pg.drawImage(hd,{x:dx,y:dy,width:dw,height:dh})}
+     if(hd){const r0=hd.height/hd.width,hh=Math.min(dh,dw*r0),ww=hh/r0;pg.drawImage(hd,{x:cx-ww/2,y:dy+(dh-hh)/2,width:ww,height:hh});
+      const cy=dy+dh/2,[yy,mo,jj]=dateRecu.split('-'),t1='REÇU LE',t2=`${jj}/${mo}/${yy}`,bw2=Math.max(bold.widthOfTextAtSize(t2,15),bold.widthOfTextAtSize(t1,9))+5*mm;
+      pg.drawRectangle({x:cx-bw2/2,y:cy-8.2*mm,width:bw2,height:12.6*mm,color:rgb(1,1,1),opacity:0.82});
+      pg.drawText(t1,{x:cx-bold.widthOfTextAtSize(t1,9)/2,y:cy+0.4*mm,size:9,font:bold,color:rgb(0,0,0)});pg.drawText(t2,{x:cx-bold.widthOfTextAtSize(t2,15)/2,y:cy-6.4*mm,size:15,font:bold,color:rgb(0,0,0)})}
      else dateurEllipse(pg,{x:dx,y:dy,w:dw,h:dh,date:dateRecu,font,bold,rgb,bleu,mm})}
     const pageMen=k===pMen&&V.mention&&men.length;
     // tampon + signature
@@ -3602,9 +3610,15 @@ function viserSituation(n,fichier){const a=A(),d=a.decomptes[n];
      const z=poser(bw,bh,ax,ay,{});if(z.sale)nonVides.push('mention p.'+(k+1));
      men.forEach((l,i)=>pg.drawText(l,{x:z.x+4*mm,y:z.y+bh-3*mm-(i+1)*lh+2.5,size:fs,font,color:rgb(0.05,0.05,0.1)}))}});
    if(nonVides.length)setTimeout(()=>toast('Pas d’espace entièrement blanc pour : '+nonVides.join(', ')+' — placé à l’endroit le moins chargé, vérifie le PDF'),600);
-   const out=await doc.save();try{await idb('readwrite',s=>s.put(out,`vise:${a.id}:${d.num}`))}catch(x){}download(fname(`${d.facture||'Situation'}_situation${d.num}_visee`)+'.pdf',out,'application/pdf');closeModal();toast(menDeja?'Situation visée (mention « Vu et vérifié » déjà présente, non réécrite)':'Situation visée téléchargée')
+   const out=await doc.save();try{await idb('readwrite',s=>s.put(out,`vise:${a.id}:${d.num}`))}catch(x){}const nomV=fname(`${d.facture||'Situation'}_situation${d.num}_visee`)+'.pdf';closeModal();
+   if(window.showSaveFilePicker){const m2=modal('Situation visée',`<p>${menDeja?'La mention « Vu et vérifié » était déjà présente : elle n’a pas été réécrite.<br>':''}Où enregistrer <b>${esc(nomV)}</b> ?</p><p class="hint">« À côté de la situation » ouvre la fenêtre d’enregistrement directement dans le dossier de la situation d’origine${f._h?'':' (ou dans le dernier dossier utilisé)'} : il suffit de cliquer sur Enregistrer.</p>`,
+     '<button class="btn pri" id="svVis">Enregistrer à côté de la situation</button><button class="btn" id="dlVis">Télécharger</button>');
+    m2.querySelector('#dlVis').onclick=()=>{download(nomV,out,'application/pdf');closeModal();toast('Situation visée téléchargée')};
+    m2.querySelector('#svVis').onclick=async()=>{try{const h=await showSaveFilePicker({id:'situations',startIn:f._h||'documents',suggestedName:nomV,types:[{description:'PDF',accept:{'application/pdf':['.pdf']}}]});const w=await h.createWritable();await w.write(out);await w.close();closeModal();toast('Situation visée enregistrée dans « '+h.name+' »')}catch(x){if(x&&x.name==='AbortError')return;download(nomV,out,'application/pdf');closeModal();toast('Enregistrement impossible : situation visée téléchargée')}}}
+   else{download(nomV,out,'application/pdf');toast(menDeja?'Situation visée (mention « Vu et vérifié » déjà présente, non réécrite)':'Situation visée téléchargée')}
   }catch(x){modal('Visa impossible',`<p>${esc(x.message||x)}</p><p class="hint">Si le PDF est protégé, imprime-le d'abord en PDF (« Microsoft Print to PDF »), puis recommence.</p>`)}};
- ov.querySelector('#vFile').onchange=ev=>{const f=ev.target.files[0];if(f)go(f)};if(fichier)$('#vGo').onclick=()=>go(fichier)}
+ ov.querySelector('#vFile').onchange=ev=>{const f=ev.target.files[0];if(f)go(f)};
+ if(window.showOpenFilePicker)ov.querySelector('#vFile').closest('label').addEventListener('click',async e=>{if(e.target.id==='vFile')return;e.preventDefault();try{const [h]=await showOpenFilePicker({id:'situations',types:[{description:'PDF',accept:{'application/pdf':['.pdf']}}]});const f=await h.getFile();f._h=h;go(f)}catch(x){if(x&&x.name!=='AbortError')ov.querySelector('#vFile').click()}});if(fichier)$('#vGo').onclick=()=>go(fichier)}
 
 document.addEventListener('change',async e=>{if(e.target.id==='fPieces'){const fs=[...e.target.files];e.target.value='';if(fs.length)remplirMarche(fs);return}if(e.target.id!=='fCcap')return;const f=e.target.files[0];e.target.value='';if(!f)return;
  modal('Lecture du CCAP…','<p>Analyse en cours…</p>');
