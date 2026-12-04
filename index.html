@@ -1130,7 +1130,52 @@ function texteOS(o, e, opt = {}) {
   if (e && e.fin && o.type !== 'preparation') L.push(`(date de fin de travaux contractuelle au : ${e.fin.split('-').reverse().join('/')})`);
   return L.join('\n');
 }
-if (typeof module !== 'undefined') Object.assign(module.exports, { lireRaisonSociale, lireSignataireAE, listeJours, joursListe, lireIntemperiesCR, lireIntemperiesTableau, calcOS, controleMoisOS, lireOS, lireGestionOS, texteOS, texteDelai, workday, edate, jISO, isoJ, nbJours });
+
+/* ===== Création d'un classeur Excel (.xlsx) avec styles et formules ===== */
+function colL(n) { let s = ''; n++; while (n) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
+function xEsc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ''); }
+function xlsxCree(feuilles, opt = {}) {
+  const FMT = { eur: '#,##0.00\\ "€"', n2: '#,##0.00', n3: '0.000', n4: '0.0000', n8: '0.00000000', pct: '0.0%', mmmyy: '[$-40C]mmm\\-yy;@', mmmmyy: '[$-40C]mmmm\\-yy;@', date: 'dd/mm/yyyy', n1: '#,##0.0', n0: '0' };
+  const fmtId = {}; let nf = 164; const nfx = []; for (const k in FMT) { fmtId[k] = nf; nfx.push(`<numFmt numFmtId="${nf}" formatCode="${xEsc(FMT[k])}"/>`); nf++; }
+  const fonts = [], fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'], borders = ['<border><left/><right/><top/><bottom/><diagonal/></border>'], xfs = [], xfKey = {};
+  const idx = (arr, x) => { let i = arr.indexOf(x); if (i < 0) { arr.push(x); i = arr.length - 1; } return i; };
+  const font = st => `<font>${st.b ? '<b/>' : ''}${st.i ? '<i/>' : ''}${st.u ? '<u/>' : ''}${st.x ? '<strike/>' : ''}<sz val="${st.sz || 10}"/><color rgb="FF${st.col || '000000'}"/><name val="Arial"/><family val="2"/></font>`;
+  idx(fonts, font({}));
+  const bd = st => { const b = st.bd || ''; const side = (k, n) => b.includes(k) || b === 'all' ? `<${n} style="${st.bdS || 'thin'}"><color auto="1"/></${n}>` : `<${n}/>`; return `<border>${side('l', 'left')}${side('r', 'right')}${side('t', 'top')}${side('b', 'bottom')}<diagonal/></border>`; };
+  const sid = st => { if (!st) return 0; const k = JSON.stringify(st); if (xfKey[k] != null) return xfKey[k];
+    const f = idx(fonts, font(st)), fi = st.fill ? idx(fills, `<fill><patternFill patternType="solid"><fgColor rgb="FF${st.fill}"/><bgColor indexed="64"/></patternFill></fill>`) : 0, b = st.bd ? idx(borders, bd(st)) : 0;
+    const n = st.fmt ? fmtId[st.fmt] || 0 : 0; const al = st.al || st.wrap || st.va ? `<alignment${st.al ? ` horizontal="${{ c: 'center', r: 'right', l: 'left' }[st.al]}"` : ''}${st.va ? ` vertical="${st.va}"` : ' vertical="center"'}${st.wrap ? ' wrapText="1"' : ''}/>` : '';
+    xfs.push(`<xf numFmtId="${n}" fontId="${f}" fillId="${fi}" borderId="${b}" xfId="0"${n ? ' applyNumberFormat="1"' : ''} applyFont="1"${fi ? ' applyFill="1"' : ''}${b ? ' applyBorder="1"' : ''}${al ? ' applyAlignment="1">' + al + '</xf>' : '/>'}`); return xfKey[k] = xfs.length; };
+  const files = {}; const sheetsXml = [];
+  feuilles.forEach((F, si) => {
+    const rows = {}; Object.entries(F.cel).forEach(([ref, c]) => { const m = ref.match(/^([A-Z]+)(\d+)$/); (rows[+m[2]] = rows[+m[2]] || []).push([m[1], c]); });
+    const cn = L => L.split('').reduce((s2, ch) => s2 * 26 + ch.charCodeAt(0) - 64, 0);
+    Object.keys(F.haut || {}).forEach(k => { if (!rows[k]) rows[k] = []; });
+    const sd = Object.keys(rows).map(Number).sort((x, y) => x - y).map(r => { const cs = rows[r].sort((x, y) => cn(x[0]) - cn(y[0])).map(([L, c]) => { const s2 = sid(c.s); const ra = `r="${L}${r}"${s2 ? ` s="${s2}"` : ''}`;
+        if (c.f != null) return `<c ${ra}${typeof c.v === 'string' ? ' t="str"' : ''}><f>${xEsc(String(c.f).replace(/^=/, ''))}</f>${c.v != null && c.v !== '' ? `<v>${xEsc(c.v)}</v>` : ''}</c>`;
+        if (c.v == null || c.v === '') return `<c ${ra}/>`;
+        if (typeof c.v === 'number') return isFinite(c.v) ? `<c ${ra}><v>${c.v}</v></c>` : `<c ${ra}/>`;
+        return `<c ${ra} t="inlineStr"><is><t xml:space="preserve">${xEsc(c.v)}</t></is></c>`; }).join('');
+      const h = F.haut && F.haut[r]; return `<row r="${r}"${h ? ` ht="${h}" customHeight="1"` : ''}>${cs}</row>`; }).join('');
+    const cols = (F.cols || []).map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
+    const mg = (F.merges || []).length ? `<mergeCells count="${F.merges.length}">${F.merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : '';
+    const im = F.imprime || {};
+    const imgs = F.images || []; if (imgs.length) { const n0 = (files.__ni || 0); files.__ni = n0 + imgs.length;
+      files[`xl/drawings/drawing${si + 1}.xml`] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${imgs.map((im, k) => `<xdr:oneCellAnchor><xdr:from><xdr:col>${im.col || 0}</xdr:col><xdr:colOff>${im.dx || 0}</xdr:colOff><xdr:row>${im.row || 0}</xdr:row><xdr:rowOff>${im.dy || 0}</xdr:rowOff></xdr:from><xdr:ext cx="${Math.round(im.w * 360000)}" cy="${Math.round(im.h * 360000)}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${k + 2}" name="Image ${k + 1}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rId${k + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${Math.round(im.w * 360000)}" cy="${Math.round(im.h * 360000)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>`).join('')}</xdr:wsDr>`;
+      files[`xl/drawings/_rels/drawing${si + 1}.xml.rels`] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${imgs.map((im, k) => `<Relationship Id="rId${k + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image${n0 + k + 1}.${im.ext}"/>`).join('')}</Relationships>`;
+      imgs.forEach((im, k) => { files[`xl/media/image${n0 + k + 1}.${im.ext}`] = im.data; });
+      files[`xl/worksheets/_rels/sheet${si + 1}.xml.rels`] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${si + 1}.xml"/></Relationships>`; }
+    files[`xl/worksheets/sheet${si + 1}.xml`] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0"${F.zoom ? ` zoomScale="${F.zoom}"` : ''}/></sheetViews><sheetFormatPr defaultRowHeight="13"/>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${sd}</sheetData>${mg}<pageMargins left="${im.mg || 0.5}" right="${im.mg || 0.5}" top="${im.mh || 0.5}" bottom="${im.mb || 0.5}" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="${im.paysage ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/>${imgs.length ? '<drawing r:id="rId1"/>' : ''}</worksheet>`;
+    sheetsXml.push(`<sheet name="${xEsc(String(F.nom || 'Feuil' + (si + 1)).slice(0, 31))}" sheetId="${si + 1}" r:id="rId${si + 1}"/>`);
+  });
+  files['[Content_Types].xml'] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${feuilles.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}${feuilles.map((F, i) => (F.images || []).length ? `<Override PartName="/xl/drawings/drawing${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>` : '').join('')}<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`;
+  files['_rels/.rels'] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
+  files['xl/workbook.xml'] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheetsXml.join('')}</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`;
+  files['xl/_rels/workbook.xml.rels'] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${feuilles.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${feuilles.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+  files['xl/styles.xml'] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="${nfx.length}">${nfx.join('')}</numFmts><fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="${borders.length}">${borders.join('')}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length + 1}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  delete files.__ni; return zipper(files);
+}
+if (typeof module !== 'undefined') Object.assign(module.exports, { xlsxCree, colL, lireRaisonSociale, lireSignataireAE, listeJours, joursListe, lireIntemperiesCR, lireIntemperiesTableau, calcOS, controleMoisOS, lireOS, lireGestionOS, texteOS, texteDelai, workday, edate, jISO, isoJ, nbJours });
 
 /* ===== Lecture d'un accostage / atterrissage et d'un devis (pour les avenants) ===== */
 const UNITES_AV = /^(u|un|ens|ensemble|f|ft|forfait|m|ml|mi|m2|m²|m3|m³|t|kg|h|j|l|lot|pce|pièce|pm)$/i;
@@ -2363,6 +2408,119 @@ function docRev(a,R,n,id){let P=a.prix;if(P.type!=='revision')return '<p>Ce marc
  const ST=`<style>.rvdoc{font-family:Arial,Helvetica,sans-serif;font-size:9pt;line-height:1.25}.rvdoc img.logo{width:62%;margin:0 auto 2mm}.rvdoc .rvh{text-align:center;margin:0 0 3mm}.rvdoc .rvh p{margin:.6mm 0}.rvt{border-collapse:collapse;width:100%}.rvdoc table.rvt{margin:0!important;table-layout:fixed}.rvdoc table.rvr{margin:0!important}.rvdoc .rvr td{padding:0 2mm 0 0!important}.rvt td{border:0;padding:.45mm 1mm;vertical-align:middle}.rvt td.rl{text-align:right;white-space:nowrap;width:30mm}.rvt td.re{width:6mm;text-align:center}.rvt tr.rvs td{height:2.2mm;padding:0}.rvf{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;font-size:8pt;margin:0 1mm}.rvf>span{padding:0 1.5mm;line-height:1.2}.rvf>span:first-child{border-bottom:.6pt solid #000}.rvc{display:inline-block;min-width:8mm;text-align:center}.rvo{display:inline-block;margin:0 2mm}.rvb{display:inline-block;border-left:1.6pt solid #000;border-right:1.6pt solid #000;padding:0 1.5mm}.rvr{border-collapse:collapse}.rvr td{border:0;padding:0 2mm 0 0;white-space:nowrap}.rvr td.r{text-align:right;min-width:16mm}.rvtot{border-collapse:collapse;margin:4mm 0 0 auto!important;width:62%!important}.rvtot td{border:0;padding:.8mm 1mm}.rvtot td.r{text-align:right;font-weight:bold}.rvtot tr:first-child td{border-top:.8pt solid #000}.rvtot tr:last-child td{border-bottom:.8pt solid #000;font-weight:bold}.rvsig{text-align:center;margin-top:5mm}.rvsig p{margin:1mm 0}.rvsig img{margin:1mm auto!important}</style>`;const parts=[tete,...blocs,fin];const Hs=mesurerMM(ST,'rvdoc',parts);const MAX=281;
  const pages=[[]];let used=0;parts.forEach((x,i)=>{const hh=Hs[i]||0;if(used+hh>MAX&&pages[pages.length-1].length){pages.push([]);used=0;if(i<parts.length-1||true){pages[pages.length-1].push(`<p style="text-align:right;font-size:8pt;color:#555;margin:0 0 2mm">Révision des prix — ${esc(a.moa)} — suite</p>`);used+=6}}pages[pages.length-1].push(x);used+=hh});
  const np=pages.length;return ST+pages.map((pg,k)=>`<div class="rvdoc">${pg.join('')}${np>1?`<p style="text-align:center;font-size:8pt;color:#555;margin:2mm 0 0">Page ${k+1}/${np}</p>`:''}</div>`).join('</div><div class="sheet">')}
+
+/* bandeau ELLIPSE en tête des exports Excel (centré sur la largeur des colonnes) */
+function logoXlsx(largCar){const w=11.5,h=w*309/1400,tot=largCar*0.2;return {data:d64(LOGO),ext:'jpeg',col:0,row:0,dx:Math.max(0,Math.round((tot-w)/2*360000)),dy:60000,w,h}}
+/* ===== Export Excel de la révision des prix (formules) — présentation des modèles « 2. Révision formule 1 / 2 / 3 » ===== */
+function xlsxRevision(a,R,n,id){const P0=prixDec(a,{num:-1e9});const it1=id&&a.intervenants.length>1?a.intervenants.find(i=>i.id===id):null;
+ const base=o=>it1?num(o.M&&o.M[it1.id]):o.Mtot,revB=o=>it1?r2(base(o)*o.x):r2(o.revMoisBrut);
+ const rows=R.rows.slice(0,n+1).filter(o=>!it1||base(o));const C={},M=[],H={};const tva=num(a.tva)/100;
+ const nT=Math.max(1,(P0.termes||[]).length),multi=nT>1;
+ /* colonnes */const W=[11.4,2.1,7.6,4.6,14,2.3,6.1,2.9];const col={};let c=8;
+ if(multi){col.br1=c;W.push(1.6);c++;col.co=[];col.fr=[];col.sp=[];for(let k=0;k<nT;k++){if(k){col.sp.push(c);W.push(2.6);c++}col.co.push(c);W.push(6.7);c++;col.fr.push(c);W.push(k===nT-1?13:8.6);c++}col.br2=c;W.push(1.6);c++}
+ else{col.fr=[c];W.push(8.6);c++}
+ col.eq=c;W.push(multi?2.6:3.3);c++;col.C=c;W.push(12.3);c++;col.soit=c;W.push(4.6);c++;col.x=c;W.push(multi?12:7.5);c++;if(!multi){col.eq2=c;W.push(3.4);c++;col.res=c;W.push(12.5);c++}else col.res=col.x;
+ const L=k=>colL(k),last=L(c-1);let r=5;
+ const set=(cc,rr,v,st,f)=>{C[L(cc)+rr]={v,s:{sz:11,...(st||{})}};if(f)C[L(cc)+rr].f=f};const ref=(cc,rr,abs)=>abs?`$${L(cc)}$${rr}`:L(cc)+rr;
+ const cen=(v,st)=>{set(0,r,v,{al:'c',...st});M.push(`A${r}:${last}${r}`);r++};
+ const tit=(a.intervenants.find(i=>i.type==='titulaire')||{}).nom||'';const lot=a.lot?(/^lot/i.test(a.lot)?a.lot:'Lot n°'+a.lot):'';const chant=String(a.chantier||'').replace(/\s*[-–—]\s*Lot\s*n?°?\s*\d+[^\n]*$/i,'');
+ H[1]=H[2]=H[3]=26;H[4]=8;H[r]=26;cen('Révision des prix',{b:1,sz:20});H[r]=7;r++;H[r]=20;cen(a.moa||'',{b:1,sz:14});String(chant).split('\n').filter(Boolean).forEach(l=>{H[r]=18;cen(l,{b:1,sz:12})});if(lot){H[r]=18;cen(lot,{b:1,sz:12})}cen('****',{b:1,sz:12});
+ if(tit){H[r]=18;cen((it1&&it1.nom!==tit?'':'Entreprise ')+tit,{b:1,sz:12})}if(it1&&it1.nom!==tit){H[r]=18;cen((it1.type==='st'?'Sous-traitant ':it1.type==='cot'?'Co-traitant ':'')+it1.nom,{b:1,sz:12})}H[r]=12;r++;
+ const ser=ym=>ym?serieExcel(ym+'-01'):null;const dc=num(P0.decalage);const nm=k=>String(k.nom||'').replace(/^([A-Z]+)\s?(\d)/,'$1 $2');
+ const lab=(k,rr,txt,val,valRef)=>{/* indices : libellé au-dessus, valeur en dessous, centrés sur le terme de la formule */if(multi){const c0=col.co[k],c1=col.fr[k];set(c0,rr,txt.replace(/\s*:\s*$/,''),{b:1,al:'c',sz:10});M.push(`${L(c0)}${rr}:${L(c1)}${rr}`);set(c0,rr+1,val,{b:1,al:'c'},valRef);M.push(`${L(c0)}${rr+1}:${L(c1)}${rr+1}`)}else{set(1,rr,txt,{al:'c'});set(3,rr,'=',{al:'c'});set(4,rr,val,{b:1,al:'l'},valRef)}};
+ let par;const params=(P,titre)=>{const T=P.termes||[],sc=T.reduce((x,k)=>x+num(k.coef),0);const p={T,i0:[],w:T.map(k=>sc>0?num(k.coef)/sc:1),fixe:num(P.fixe)};
+  if(titre){H[r]=15;set(0,r,titre,{b:1,i:1});r++}
+  H[r]=15;set(1,r,'Mois Mo',{al:'c'});set(3,r,'=',{al:'c'});set(4,r,ser(P.mo),{fmt:'mmmmyy',al:'l'});
+  if(multi){T.forEach((k,i)=>{lab(i,r,nm(k)+' o',num(k.i0));p.i0.push(ref(col.co[i],r+1,1))});H[r+1]=15;r+=2}
+  else{r++;H[r]=15;lab(0,r,nm(T[0]||{nom:'TP'})+' o',num((T[0]||{}).i0));p.i0.push(ref(4,r,1));r++}
+  H[r]=8;r++;formule(p,null,null);return p};
+ /* ligne « Formule de révision » sur deux lignes (fraction) ; vals = cellules des indices du mois, null = libellés */
+ function formule(p,valsRef,vals,Cv,xv){const r1=r,r2b=r+1;H[r1]=H[r2b]=14.25;set(0,r1,'Formule de révision',{al:'c'});M.push(`A${r1}:C${r2b}`);set(3,r1,'=',{al:'c'});M.push(`D${r1}:D${r2b}`);
+  set(4,r1,p.fixe,{sz:10,al:'c'});M.push(`E${r1}:E${r2b}`);set(5,r1,'+',{sz:10,al:'c'});M.push(`F${r1}:F${r2b}`);set(6,r1,+(1-p.fixe).toFixed(4),{sz:10,al:'c'});M.push(`G${r1}:G${r2b}`);set(7,r1,'x',{sz:10,al:'c'});M.push(`H${r1}:H${r2b}`);
+  const terms=[];p.T.forEach((k,i)=>{const fc=col.fr[i];
+   if(multi){set(col.co[i],r1,+p.w[i].toFixed(4),{sz:10,al:'c',bd:'l'});set(col.co[i],r2b,null,{bd:'l'});M.push(`${L(col.co[i])}${r1}:${L(col.co[i])}${r2b}`);if(i){set(col.sp[i-1],r1,'+',{b:1,al:'c'});M.push(`${L(col.sp[i-1])}${r1}:${L(col.sp[i-1])}${r2b}`)}}
+   if(valsRef){set(fc,r1,vals[i],{sz:10,al:'c',bd:multi?'rb':'b',fmt:'n1'},valsRef[i]);set(fc,r2b,num(k.i0),{sz:10,al:'c',bd:multi?'r':''},p.i0[i].replace(/^=/,''))}
+   else{set(fc,r1,nm(k).replace(' ','')+' d-'+dc,{sz:10,al:'c',bd:multi?'rb':'b'});set(fc,r2b,nm(k).replace(' ','')+' o',{sz:10,al:'c',bd:multi?'r':''})}
+   terms.push(multi?`(${L(col.co[i])}${r1}*${L(fc)}${r1}/${L(fc)}${r2b})`:`${L(fc)}${r1}/${L(fc)}${r2b}`)});
+  if(multi){[col.br1,col.br2].forEach(bc=>{set(bc,r1,null,{bd:'lr'});set(bc,r2b,null,{bd:'lr'})})}
+  if(valsRef){set(col.eq,r1,'=',{sz:10,al:'c'});M.push(`${L(col.eq)}${r1}:${L(col.eq)}${r2b}`);set(col.C,r1,Cv,{sz:10,al:'c',fmt:'n8'},`E${r1}+G${r1}*(${terms.join('+')})`);M.push(`${L(col.C)}${r1}:${L(col.C)}${r2b}`);
+   set(col.soit,r1,'soit',{sz:10,al:'c'});M.push(`${L(col.soit)}${r1}:${L(col.soit)}${r2b}`);set(col.x,r1,xv,{sz:10,al:'c',fmt:'pct'},`IF(${L(col.C)}${r1}>1,ROUNDUP(ROUND(${L(col.C)}${r1}-1,7),3),ROUNDDOWN(ROUND(${L(col.C)}${r1}-1,7),3))`);M.push(`${L(col.x)}${r1}:${L(col.x)}${r2b}`)}
+  r+=2;H[r]=9;r++;return r1}
+ par=params(P0);let avCour=P0.avenant||'';const revCells=[];
+ rows.forEach(o=>{const d=o.d,P=prixDec(a,d);if((P.avenant||'')!==avCour){avCour=P.avenant||'';par=params(P,avCour?`Nouvelle formule de révision suivant l’avenant n°${avCour}`:'Formule de révision du marché')}
+  if(d.note){H[r]=15;set(0,r,'*'+d.note,{i:1,b:1,sz:10,col:'CC0000'});r++}
+  H[r]=15;set(0,r,'Décompte n° '+numSit(d),{b:1,al:'l'});set(3,r,'=',{al:'c'});set(4,r,ser(d.mois),{fmt:'mmmmyy',al:'l'});const rm=r;r++;
+  H[r]=15;set(1,r,'Mois d-'+dc,{al:'c'});set(3,r,'=',{al:'c'});set(4,r,ser(o.moisIdx),{b:1,fmt:'mmmmyy',al:'l'},`DATE(YEAR(E${rm}),MONTH(E${rm})-${dc},1)`);
+  const vals=par.T.map(k=>{const v=d.idx&&d.idx[k.nom];return v==null||v===''?null:num(v)}),vref=[];
+  if(multi){par.T.forEach((k,i)=>{lab(i,r,nm(k)+' d-'+dc,vals[i]);vref.push(L(col.co[i])+(r+1))});H[r+1]=15;r+=2}else{r++;H[r]=15;lab(0,r,nm(par.T[0]||{nom:'TP'})+' d-'+dc,vals[0]);vref.push('E'+r);r++}
+  H[r]=8;r++;
+  if(o.manque){H[r]=15;set(0,r,'Formule de révision',{al:'c'});set(4,r,'indices manquants',{i:1});r+=2;return}
+  const rf=formule(par,vref,vals,o.C,o.x);
+  H[r]=15;set(3,r,'Révision du décompte : ',{b:1});const cb=multi?col.fr[nT-1]:col.C;set(cb,r,base(o),{fmt:'eur',al:'r'});
+  if(multi){set(col.eq,r,'x',{al:'c'});set(col.C,r,o.x,{fmt:'pct',al:'c'},`${L(col.x)}${rf}`);set(col.soit,r,'=',{b:1,al:'c'});set(col.res,r,revB(o),{fmt:'eur',al:'r'},`ROUND(${L(cb)}${r}*${L(col.C)}${r},2)`)}
+  else{set(col.soit,r,'x',{al:'c'});set(col.x,r,o.x,{fmt:'pct',al:'c'},`${L(col.x)}${rf}`);set(col.eq2,r,'=',{b:1,al:'c'});set(col.res,r,revB(o),{fmt:'eur',al:'r'},`ROUND(${L(cb)}${r}*${L(col.x)}${r},2)`)}
+  revCells.push(L(col.res)+r);r++;H[r]=9;r++});
+ const tot=r2(rows.reduce((x,o)=>x+(o.manque?0:revB(o)),0)),tv=r2(tot*tva);const cl=multi?col.co[Math.max(0,nT-2)]:col.fr[0];const R0=L(col.res);
+ set(col.res,r,null,{bd:'b'});r++;
+ H[r]=16;set(cl,r,'Montant H.T de la révision',{sz:12});set(col.res,r,tot,{b:1,sz:12,fmt:'eur',al:'r'},revCells.length?revCells.join('+'):'0');const rh=r;r++;
+ H[r]=15;set(cl,r,`T.V.A ${nb(num(a.tva),1)} %`);set(col.res,r,tv,{b:1,fmt:'eur',al:'r',bd:'b'},`ROUND(${R0}${rh}*${tva},2)`);r++;
+ H[r]=15;set(cl,r,'Montant TTC de la révision',{b:1});set(col.res,r,r2(tot+tv),{b:1,fmt:'eur',al:'r'},`${R0}${rh}+${R0}${rh+1}`);r+=2;
+ const dt=(rows[rows.length-1]||{}).d?.date||today();const cs=multi?col.co[Math.max(0,nT-1)]:col.fr[0];const sg=(v,st)=>{set(cs,r,v,{sz:12,al:'c',...(st||{})});M.push(`${L(cs)}${r}:${R0}${r}`);r++};
+ sg(`Dressé à ${a.moeLieu||''}, le ${dl(dt)}`);sg(signFonction(a));r+=3;sg(signNom(a));
+ const larg=W.reduce((x,y)=>x+y,0);
+ return [{nom:'Révision',cols:W,cel:C,merges:M,haut:H,images:[logoXlsx(larg)],imprime:{mg:0.39,mh:0.2,mb:0.3}}]}
+async function exporterRevExcel(a,n,id){const R=calc(a);const k=(a.prix||{}).type==='actualisation'?'act':'rev';const F=k==='act'?xlsxActualisation(a,R,n):xlsxRevision(a,R,n,id);
+ download(nomPDF(a,k,{n,id})+'.xlsx',xlsxCree(F),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')}
+
+/* ===== Export Excel de l'actualisation des prix (formules) ===== */
+function xlsxActualisation(a,R,n){const P=a.prix;const rows=R.rows.slice(0,n+1);const C={},M=[],H={};let r=8;const tva=num(a.tva)/100;
+ const S0={sz:9},SB={b:1,sz:9},set=(ref,v,s,f)=>{C[ref]={v,s:s||S0};if(f)C[ref].f=f};const cen=(v,st)=>{set('A'+r,v,{...st,al:'c'});M.push(`A${r}:H${r}`);r++};
+ const tit=(a.intervenants.find(i=>i.type==='titulaire')||{}).nom||'';const lot=a.lot?(/^lot/i.test(a.lot)?a.lot:'Lot n°'+a.lot):'';
+ H[r]=22;cen('Actualisation des prix',{b:1,sz:14});r++;cen(a.moa||'',{b:1,sz:11});String(a.chantier||'').split('\n').forEach(l=>cen(l,{b:1,sz:10}));if(lot)cen(lot,{b:1,sz:10});cen('****',{b:1,sz:10});if(tit)cen(tit,{b:1,sz:10.5});r++;
+ const ser=ym=>ym?serieExcel(ym+'-01'):null;const T=P.termes||[],sc=T.reduce((x,k)=>x+num(k.coef),0),dc=num(P.decalage);
+ set('A'+r,'Mois Mo',SB);set('B'+r,'=',{...S0,al:'c'});set('C'+r,ser(P.mo),{b:1,sz:9,fmt:'mmmyy',al:'c'});r++;
+ const w=[],i0=[],I=[];T.forEach(k=>{set('A'+r,k.nom+' o',SB);set('B'+r,'=',{...S0,al:'c'});set('C'+r,num(k.i0),{b:1,sz:9,al:'c'});i0.push('$C$'+r);set('D'+r,'coef.',{...S0,al:'r',i:1});set('E'+r,'=',{...S0,al:'c'});set('F'+r,sc>0?num(k.coef)/sc:num(k.coef),{sz:9,fmt:'n4',al:'c'});w.push('$F$'+r);r++});
+ set('A'+r,'Partie fixe',SB);set('B'+r,'=',{...S0,al:'c'});set('C'+r,num(P.fixe),{b:1,sz:9,fmt:'n4',al:'c'});const fx='$C$'+r;r++;
+ set('A'+r,'Formule',SB);set('B'+r,'=',{...S0,al:'c'});set('C'+r,fTxt(P),{sz:9,i:1});M.push(`C${r}:H${r}`);r+=2;
+ set('A'+r,'Commencement (d)',SB);set('B'+r,'=',{...S0,al:'c'});set('C'+r,ser(P.moisDebut),{sz:9,fmt:'mmmyy',al:'c'});const rd=r;set('D'+r,'d-'+dc,{...S0,al:'r'});set('E'+r,'=',{...S0,al:'c'});set('F'+r,ser(addMonths(P.moisDebut,-dc)),{b:1,sz:9,fmt:'mmmyy',al:'c'},`EDATE(C${rd},-${dc})`);r++;
+ T.forEach(k=>{set('A'+r,k.nom+' (d-'+dc+')',SB);set('B'+r,'=',{...S0,al:'c'});const v=P.idxDebut&&P.idxDebut[k.nom];set('C'+r,v==null||v===''?null:num(v),{b:1,sz:9,al:'c'});I.push('$C$'+r);r++});
+ const c=coefficient(P,P.idxDebut);set('A'+r,'Coefficient C',SB);set('B'+r,'=',{...S0,al:'c'});set('C'+r,c?c.C:null,{sz:9,fmt:'n8',al:'c'},`${fx}+(1-${fx})*(${T.map((k,i)=>`${w[i]}*${I[i]}/${i0[i]}`).join('+')||0})`);const rc=r;
+ set('D'+r,'soit',{...S0,al:'r'});set('E'+r,'=',{...S0,al:'c'});set('F'+r,c?c.x:null,{b:1,sz:9,fmt:'pct',al:'c'},`IF(C${rc}>1,ROUNDUP(ROUND(C${rc}-1,7),3),ROUNDDOWN(ROUND(C${rc}-1,7),3))`);const xr='$F$'+rc;r+=2;
+ set('A'+r,'Situation',{...SB,bd:'all',fill:'FFF2CC'});set('C'+r,'Montant HT',{...SB,bd:'all',fill:'FFF2CC',al:'c'});set('D'+r,'',{bd:'all',fill:'FFF2CC'});set('E'+r,'',{bd:'all',fill:'FFF2CC'});set('F'+r,'coef.',{...SB,bd:'all',fill:'FFF2CC',al:'c'});set('G'+r,'Actualisation HT',{...SB,bd:'all',fill:'FFF2CC',al:'c'});r++;const L=[];
+ rows.forEach(o=>{set('A'+r,(o.d.solde?'Solde':'Situation n° '+o.d.num)+(o.d.date?' du '+dcourt(o.d.date):''),{sz:9,bd:'all'});M.push(`A${r}:B${r}`);set('C'+r,o.Mtot,{sz:9,fmt:'eur',bd:'all'});set('D'+r,'x',{sz:9,al:'c',bd:'all'});set('E'+r,'',{bd:'all'});set('F'+r,c?c.x:null,{sz:9,fmt:'pct',al:'c',bd:'all'},xr);set('G'+r,o.revTot,{b:1,sz:9,fmt:'eur',bd:'all'},`ROUND(C${r}*F${r},2)`);L.push('G'+r);r++});
+ r++;const tot=r2(rows.reduce((x,o)=>x+o.revTot,0)),tv=r2(tot*tva);const lt=(lab,v,f,b)=>{set('C'+r,lab,{b:b?1:0,sz:9.5});M.push(`C${r}:F${r}`);set('G'+r,v,{b:1,sz:9.5,fmt:'eur',bd:'all',...(b?{fill:'FFF2CC'}:{})},f);r++};
+ lt('Total H.T',tot,L.length?`SUM(${L.join(',')})`:'0',1);const rh=r-1;lt(`T.V.A ${nb(num(a.tva),1)} %`,tv,`ROUND(G${rh}*${tva},2)`);lt('Total T.T.C',r2(tot+tv),`G${rh}+G${rh+1}`,1);
+ r+=2;const dt=(rows[rows.length-1]||{}).d?.date||today();set('E'+r,`Dressé à ${a.moeLieu||''}, le ${dl(dt)}`,S0);r++;set('E'+r,signFonction(a),S0);r+=4;set('E'+r,signNom(a),SB);
+ return [{nom:'Actualisation',cols:[24,3,13,8,3,11,15,3],cel:C,merges:M,haut:H,images:[logoXlsx(80)]}]}
+
+/* ===== Export Excel du décompte général (formules) ===== */
+function xlsxDgd(a,R){const ints=a.intervenants,st=ints.some(i=>i.type!=='titulaire');const D=a.dgd||{};const C={},M=[],H={};let r=8;
+ const S0={sz:9},SB={b:1,sz:9},set=(ref,v,s,f)=>{C[ref]={v,s:s||S0};if(f)C[ref].f=f};const last=st?'F':'E';const cen=(v,st2)=>{set('A'+r,v,{...st2,al:'c'});M.push(`A${r}:${last}${r}`);r++};
+ cen(a.moa||'',{b:1,sz:10.5});cen(a.dept||'',{b:1,sz:10.5});cen('********',{b:1,sz:10.5});String(a.chantier||'').split('\n').forEach(l=>cen(l,{b:1,sz:10.5}));if(a.lot&&!/unique/i.test(a.lot))cen(a.lot,{b:1,sz:10.5});r++;
+ set('A'+r,'Ref : '+refMarche(a),S0);M.push(`A${r}:${last}${r}`);r+=2;cen('DÉCOMPTE GÉNÉRAL',{b:1,sz:13});r++;
+ const hd={b:1,sz:9,al:'c',bd:'all',fill:'CCFFCC',wrap:1};const cH='C',cT='D',cA=st?'E':null,cC=st?'F':'E';
+ const entete=()=>{set(cH+r,'Hors Taxes',hd);set(cT+r,`TVA ${nb(num(a.tva),1)} %`,hd);if(st)set(cA+r,'Autoliquidation de la T.V.A des sous-traitants',hd);set(cC+r,st?'T.T.C. ou net à payer':'T.T.C',hd);H[r]=st?36:16;r++};entete();
+ const totH=[],totT=[],totA=[],totC=[];let gTTC=0,gH=0,gT=0;
+ dgdLignes(a,R).forEach(({it,auto,L})=>{const vis=L.filter(x=>!x.suppr);if(!vis.length&&it.type!=='titulaire')return;
+  const titre=it.type==='titulaire'?(ints.some(x=>x.type==='cot')?'mandataire du marché '+it.nom:'titulaire du marché'):it.type==='cot'?'co-traitant '+it.nom:'sous-traitant : '+it.nom;
+  set('A'+r,'Montant payé au '+titre,{b:1,sz:9,bd:'tl'});set('B'+r,null,{bd:'t'});M.push(`A${r}:B${r}`);[cH,cT,cA,cC].filter(Boolean).forEach(c=>set(c+r,null,{bd:'tlr'}));r++;const r0=r;
+  vis.forEach(x=>{set('A'+r,(x.date===null?'      ':'')+x.lab,{sz:9,bd:'l'});set('B'+r,x.date?serieExcel(x.date):null,{sz:9,fmt:'date',al:'c'});set(cH+r,x.h,{sz:9,fmt:'eur',bd:'lr'});
+   if(x.auto){set(cT+r,'Autoliquidation',{sz:8,al:'c',bd:'lr'});if(st)set(cA+r,null,{bd:'lr'})}else{set(cT+r,x.tv,{sz:9,fmt:'eur',bd:'lr'});if(st)set(cA+r,x.al,{sz:9,fmt:'eur',bd:'lr'})}
+   set(cC+r,x.tt,{sz:9,fmt:'eur',bd:'lr'},x.auto?`${cH}${r}`:`${cH}${r}+${cT}${r}${st?'+'+cA+r:''}`);r++});
+  const r1=r-1,sm=c=>r1>=r0?`SUM(${c}${r0}:${c}${r1})`:'0',v=f=>r2(vis.reduce((s2,x)=>s2+(num(x[f])||0),0));
+  set('A'+r,'Montant total',{b:1,sz:9,al:'r',bd:'all'});M.push(`A${r}:B${r}`);set('B'+r,null,{bd:'all'});gH+=v('h');if(!auto)gT+=v('tv')+(st?v('al'):0);set(cH+r,v('h'),{b:1,sz:9,fmt:'eur',bd:'all'},sm(cH));
+  if(auto){set(cT+r,null,{bd:'all'});if(st)set(cA+r,null,{bd:'all'})}else{set(cT+r,v('tv'),{b:1,sz:9,fmt:'eur',bd:'all'},sm(cT));if(st)set(cA+r,v('al'),{b:1,sz:9,fmt:'eur',bd:'all'},sm(cA))}
+  set(cC+r,v('tt'),{b:1,sz:9,fmt:'eur',bd:'all'},sm(cC));totH.push(cH+r);if(!auto){totT.push(cT+r);if(st)totA.push(cA+r)}totC.push(cC+r);gTTC+=v('tt');r+=2});
+ const penCalc=r2(R.rows.reduce((s2,o)=>s2+ints.reduce((x,it)=>x+num(o.lignes[it.id].pen),0),0));const gPen=D.pen!=null&&D.pen!==''?num(D.pen):penCalc;let rp=null;
+ if(gPen){set('A'+r,'Pénalités de retard',{sz:9,al:'r',bd:'all'});set('B'+r,null,{bd:'all'});M.push(`A${r}:B${r}`);set(cH+r,-gPen,{sz:9,fmt:'eur',bd:'all'});set(cT+r,null,{bd:'all'});if(st)set(cA+r,null,{bd:'all'});set(cC+r,-gPen,{sz:9,fmt:'eur',bd:'all'},`${cH}${r}`);rp=r;r+=2}
+ const G={b:1,sz:9.5,fmt:'eur',bd:'all',fill:'CCFFCC'};const add=(L,c)=>(L.length?L.join('+'):'0')+(rp?'+'+c+rp:'');
+ set('A'+r,'MONTANT GENERAL',{b:1,sz:9.5,al:'r',bd:'all',fill:'CCFFCC'});M.push(`A${r}:B${r}`);set('B'+r,null,{bd:'all',fill:'CCFFCC'});
+ const gen=r2(gTTC-gPen);set(cH+r,r2(gH-gPen),G,add(totH,cH));set(cT+r,r2(gT),G,(totT.length?totT.join('+'):'0')+(st&&totA.length?'+'+totA.join('+'):''));if(st){set(cA+r,null,{bd:'all',fill:'CCFFCC'});M.push(`${cT}${r}:${cA}${r}`)}set(cC+r,gen,G,add(totC,cC));const rg=r;r+=2;
+ set('A'+r,'Le présent décompte est arrêté à la somme de : ',{sz:9,wrap:1,va:'top'});set('C'+r,enLettres(gen),{b:1,sz:9,wrap:1,va:'top'});M.push(`C${r}:${last}${r}`);H[r]=26;r+=2;
+ const dateD=D.date||(R.rows[R.rows.length-1]||{}).d?.date||today();
+ set('A'+r,"Accepté par l'entreprise",S0);set('C'+r,"Dressé par le Maître d'œuvre",S0);set((st?'E':'D')+r,'A '+(a.lieuMoa||communeDe(a))+', le',S0);r++;
+ set('A'+r,'le',S0);set('C'+r,`à ${a.moeLieu||''}, le ${dl(dateD)}`,S0);set((st?'E':'D')+r,a.signMoa||'Le Maire',S0);r++;set('C'+r,signNom(a),SB);
+ return [{nom:'Décompte général',cols:st?[30,14,15,14,15,16]:[34,15,16,15,17],cel:C,merges:M,haut:H,images:[logoXlsx(st?104:97)]}]}
 function docAct(a,R,n){const P=a.prix;if(P.type!=='actualisation')return '<p>Ce marché n\'est pas en prix actualisables (onglet Prix & formule).</p>';
  const c=coefficient(P,P.idxDebut);const rows=R.rows.slice(0,n+1);let tot=0;
  const lines=rows.map(o=>{tot+=o.revTot;return `<tr><td>${o.d.solde?'Solde':'Situation n° '+esc(o.d.num)}${o.d.date?' du '+dcourt(o.d.date):''}</td><td class="r">${nb(o.Mtot)} × ${c?nb(c.x,3):'?'} =</td><td class="r"><b>${nb(o.revTot)}</b> H.T.</td></tr>`}).join('');
@@ -2425,7 +2583,7 @@ function vDocs(){const a=A();S.doc=S.doc||'cert';if(S.docN==null||S.docN>=a.deco
  if(S.doc==='cert'&&!certs.some(c=>c.n===S.docN&&c.id===S.docI)){const c=certs.filter(c=>c.n===S.docN)[0]||certs[certs.length-1];if(c){S.docN=c.n;S.docI=c.id}}
  return `<div class="docbar"><label class="f">Document<select id="docK">${DOCS.map(([k,t])=>`<option value="${k}"${S.doc===k?' selected':''}>${t}</option>`).join('')}</select></label>
  ${S.doc==='os'?`<label class="f">OS<select id="docOS">${osTries(osDe(a)).map(o=>`<option value="${o.id}"${o.id===S.docOS?' selected':''}>n° ${esc(o.num)} du ${dmy(o.date)}</option>`).join('')}</select></label>`:S.doc==='pvr'&&recs(a).length>1?`<label class="f">PV<select id="docR">${recs(a).map((r,k)=>`<option value="${k}"${k===(S.docR||0)?' selected':''}>${r.partielle?'partielle':'réception'} du ${dmy(r.date)}</option>`).join('')}</select></label>`:S.doc==='pvl'?`<label class="f">PV<select id="docL">${(a.levees||[]).map((l,k)=>`<option value="${k}"${k===(S.docL||0)?' selected':''}>du ${dmy(l.date)}</option>`).join('')}</select></label>`:['regos','pvr','pen'].includes(S.doc)?'':S.doc==='cert'?`<label class="f">Certificat<select id="docC">${certs.map(c=>`<option value="${c.n}|${c.id}"${c.n===S.docN&&c.id===S.docI?' selected':''}>${esc(c.lab)}</option>`).join('')}</select></label>`:S.doc==='dgd'?'':`<label class="f">${S.doc==='rev'||S.doc==='act'?'Jusqu\'au décompte':'Décompte'}<select id="docN">${a.decomptes.map((d,i)=>`<option value="${i}"${S.docN===i?' selected':''}>n° ${esc(d.num)}</option>`).join('')}</select></label>${S.doc==='rev'&&a.intervenants.length>1?`<label class="f">Intervenant<select id="docRI"><option value="">Tous (montant global)</option>${a.intervenants.map(i=>`<option value="${i.id}"${S.docRI===i.id?' selected':''}>${esc(i.nom||'?')}</option>`).join('')}</select></label>`:''}`}
- ${selSign()}${S.doc==='dgd'?`<button class="btn${S.dgdEdit?' pri':''}" data-a="dgdEdit">${S.dgdEdit?'Terminer les modifications':'Modifier le décompte général'}</button>`:''}<button class="btn pri" data-a="print">Imprimer / PDF</button>${S.doc==='os'?'<button class="btn" data-a="osXlsx">Exporter Excel</button>':S.doc==='cert'?'<button class="btn" data-a="xlsx">Exporter Excel</button>':'<button class="btn" data-a="word">Exporter Word</button>'}<button class="btn" data-a="pack">Imprimer toute la situation</button></div>
+ ${selSign()}${S.doc==='dgd'?`<button class="btn${S.dgdEdit?' pri':''}" data-a="dgdEdit">${S.dgdEdit?'Terminer les modifications':'Modifier le décompte général'}</button>`:''}<button class="btn pri" data-a="print">Imprimer / PDF</button>${S.doc==='os'?'<button class="btn" data-a="osXlsx">Exporter Excel</button>':S.doc==='cert'||S.doc==='rev'||S.doc==='act'||S.doc==='dgd'?'<button class="btn" data-a="xlsx">Exporter Excel</button>':'<button class="btn" data-a="word">Exporter Word</button>'}<button class="btn" data-a="pack">Imprimer toute la situation</button></div>
  ${carteVisa()}
  <div class="paperwrap"><div class="sheet" id="sheet">${(()=>{DGD_EDIT=S.doc==='dgd'&&!!S.dgdEdit;try{return docHTML(S.doc,S.docN,S.docI)}finally{DGD_EDIT=false}})()}</div></div>`}
 
@@ -2484,7 +2642,19 @@ document.addEventListener('change',e=>{const el=e.target;if(!el.classList||!el.c
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b){S.tab=b.dataset.tab;render();scrollTo(0,0)}});
 $('#selAff').addEventListener('change',e=>{S.cur=e.target.value;render()});
 
-function download(name,data,type){const b=new Blob([data],{type});const u=URL.createObjectURL(b);const l=document.createElement('a');l.href=u;l.download=name;document.body.appendChild(l);l.click();setTimeout(()=>{URL.revokeObjectURL(u);l.remove()},500)}
+/* exports : choix du dossier d'enregistrement (Chrome/Edge) ; sinon dossier Téléchargements */
+function download(name,data,type,opt){opt=opt||{};if(!window.showSaveFilePicker||opt.direct){telecharger(name,data,type);return}
+ const ext=(String(name).match(/\.([a-z0-9]+)$/i)||[,'bin'])[1].toLowerCase();const TY={pdf:['PDF','application/pdf'],xlsx:['Classeur Excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],json:['Sauvegarde','application/json'],doc:['Document Word','application/msword'],docx:['Document Word','application/vnd.openxmlformats-officedocument.wordprocessingml.document'],zip:['Archive','application/zip']}[ext];
+ const enr=async()=>{try{const h=await showSaveFilePicker({id:'ellipse-'+ext,startIn:opt.startIn||'documents',suggestedName:name,types:TY?[{description:TY[0],accept:{[TY[1]]:['.'+ext]}}]:undefined});const w=await h.createWritable();await w.write(data instanceof Blob?data:new Blob([data],{type}));await w.close();closeModal();toast('Enregistré : '+h.name);return true}catch(x){if(x&&x.name==='AbortError')return false;telecharger(name,data,type);closeModal();toast('Enregistrement impossible : fichier téléchargé');return true}};
+ const m2=modal('Enregistrer',`<p>Où enregistrer <b>${esc(name)}</b> ?</p>${opt.texte?`<p>${opt.texte}</p>`:''}<p class="hint">« Choisir le dossier… » ouvre la fenêtre d’enregistrement dans le dernier dossier utilisé pour ce type de fichier (${esc(ext.toUpperCase())}).</p>`,`<button class="btn pri" id="svDl">${esc(opt.bouton||'Choisir le dossier…')}</button><button class="btn" id="dlDl">Télécharger</button>`);
+ m2.querySelector('#dlDl').onclick=()=>{telecharger(name,data,type);closeModal();toast('Fichier téléchargé')};m2.querySelector('#svDl').onclick=enr}
+function downloadPlusieurs(L,titre){if(!window.showSaveFilePicker){L.forEach((f,i)=>setTimeout(()=>telecharger(f.nom,f.data,f.type),i*400));toast(L.length+' fichiers téléchargés');return}
+ const m2=modal(titre||'Enregistrer',`<p>${L.length} fichiers à enregistrer :</p>${L.map((f,i)=>`<div class="row" style="gap:8px;align-items:center;margin:6px 0"><span style="flex:1"><b>${esc(f.nom)}</b> <span class="pill ok" id="dlOk${i}" hidden>enregistré</span></span><button class="btn pri sm" data-svi="${i}">Choisir le dossier…</button><button class="btn sm" data-dli="${i}">Télécharger</button></div>`).join('')}<p class="hint">La fenêtre d’enregistrement s’ouvre dans le dernier dossier utilisé.</p>`,'<button class="btn" id="dlTous">Tout télécharger</button>');
+ const ok=i=>{const e=m2.querySelector('#dlOk'+i);if(e)e.hidden=false};
+ m2.querySelectorAll('[data-dli]').forEach(b=>b.onclick=()=>{const f=L[+b.dataset.dli];telecharger(f.nom,f.data,f.type);ok(+b.dataset.dli)});
+ m2.querySelectorAll('[data-svi]').forEach(b=>b.onclick=async()=>{const i=+b.dataset.svi,f=L[i];const ext=(f.nom.match(/\.([a-z0-9]+)$/i)||[,'pdf'])[1].toLowerCase();try{const h=await showSaveFilePicker({id:'ellipse-'+ext,suggestedName:f.nom,types:[{description:ext.toUpperCase(),accept:{[f.type]:['.'+ext]}}]});const w=await h.createWritable();await w.write(new Blob([f.data],{type:f.type}));await w.close();ok(i);toast('Enregistré : '+h.name)}catch(x){if(x&&x.name!=='AbortError'){telecharger(f.nom,f.data,f.type);ok(i)}}});
+ m2.querySelector('#dlTous').onclick=()=>{L.forEach((f,i)=>setTimeout(()=>{telecharger(f.nom,f.data,f.type);ok(i)},i*400))}}
+function telecharger(name,data,type){const b=new Blob([data],{type});const u=URL.createObjectURL(b);const l=document.createElement('a');l.href=u;l.download=name;document.body.appendChild(l);l.click();setTimeout(()=>{URL.revokeObjectURL(u);l.remove()},500)}
 const fname=s=>s.replace(/[\\/:*?"<>|]+/g,'').trim().slice(0,80)||'affaire';
 const dossierDe=a=>((a.numDossier||'').trim()||((String(a.code||'')+' '+(a.nom||'')).match(/\b([A-Z]\d{3,4}[A-Z]?)\b/i)||[])[1]||'').toUpperCase();
 const lotDe=a=>{const l=String(a.lot||'').trim();if(!l||/unique/i.test(l))return '';const m=l.match(/\d+/);return m?'LOT'+m[0]:''};
@@ -2543,7 +2713,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  if(act==='pack'){const n=S.docN||0,R=calc(a),o=R.rows[n];if(!o)return;const pages=a.intervenants.filter(it=>o.lignes[it.id].cert).map(it=>docHTML('cert',n,it.id));
   if(a.intervenants.length>1)pages.push(docHTML('ecl',n));if(a.prix.type==='revision'){const its=a.intervenants.filter(it=>o.lignes[it.id].cert);if(its.length>1)its.forEach(it=>pages.push(docHTML('rev',n,it.id)));else pages.push(docHTML('rev',n))}if(a.prix.type==='actualisation')pages.push(docHTML('act',n));if(o.d.solde)pages.push(docHTML('dgd',n));
   printHTML(pages.map(h=>`<div class="sheet">${h}</div>`).join(''),nomPDF(a,'pack',{n}))}
- if(act==='xlsx'){try{await exporterCertExcel(a,S.docN,S.docI)}catch(x){modal('Export impossible',`<p>${esc(x.message||x)}</p>`)}}
+ if(act==='xlsx'){try{if(S.doc==='rev'||S.doc==='act')await exporterRevExcel(a,S.docN,S.doc==='rev'?S.docRI:null);else if(S.doc==='dgd')download(nomPDF(a,'dgd',{})+'.xlsx',xlsxCree(xlsxDgd(a,calc(a))),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');else await exporterCertExcel(a,S.docN,S.docI)}catch(x){modal('Export impossible',`<p>${esc(x.message||x)}</p>`)}}
  if(act==='word'){const css=[...document.styleSheets[document.styleSheets.length-1].cssRules].map(r=>r.cssText).filter(t=>t.startsWith('.sheet')).join('\n');
   const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><style>@page{size:21cm 29.7cm;margin:1.2cm}${css}.sheet{width:auto;min-height:0;box-shadow:none;padding:0}</style></head><body><div class="sheet">${$('#sheet').innerHTML}</div></body></html>`;
   const lab=DOCS.find(d=>d[0]===S.doc)[1];download((()=>{const k=S.doc,x={n:S.docN,id:k==='cert'?S.docI:k==='rev'?S.docRI:null};if(k==='os')x.o=osDe(a).find(y=>y.id===S.docOS)||osTries(a.os).pop();if(k==='pvr')x.r=recs(a)[Math.min(S.docR||0,recs(a).length-1)];return nomPDF(a,k,x)})()+'.doc','﻿'+html,'application/msword');toast('Document Word téléchargé')}
@@ -3333,7 +3503,7 @@ document.addEventListener('change',e=>{if(e.target.classList&&e.target.classList
 /* ---- export Chorus Pro : situation visée + état de révision / actualisation + certificat (+ DGD) en un PDF ---- */
 const initialesDe=n=>String(n||'').replace(/^[A-Z]\.\s*/,m=>m[0]+' ').split(/[\s\-]+/).filter(w=>/^[A-Za-zÀ-ÿ]/.test(w)).map(w=>w[0].toUpperCase()).join('');
 const codeChantier=a=>(a.numDossier||'').trim().toUpperCase()||((String(a.code||'')+' '+String(a.nom||'')).match(/\b(E\d{2,4})\b/i)||[])[1]||'';
-function nomChorus(a,d){const s=sigActif();const ini=(s&&(s.initiales||initialesDe(s.nom)))||initialesDe(a.moeNom)||'MOE';const lot=(a.codeLot||'').trim().toUpperCase().replace(/\s+/g,'');const avant=!!a.codeLotAvant;return [(codeChantier(a)||'E').toUpperCase(),avant?lot:'',ini,avant?'':lot,'SIT'+String(d.num).replace(/\D.*$/,'')+(d.solde?'-DGD':'')].filter(Boolean).join('-')}
+function nomChorus(a,d){const s=sigActif();const ini=(s&&(s.initiales||initialesDe(s.nom)))||initialesDe(a.moeNom)||'MOE';const lot=(a.codeLot||'').trim().toUpperCase().replace(/\s+/g,'');const avant=a.codeLotApres!==true;const lotAuto=lot||(typeof lotDe==='function'?lotDe(a):'');return [(codeChantier(a)||'E').toUpperCase(),avant?lotAuto:'',ini,avant?'':lotAuto,'SIT'+String(d.num).replace(/\D.*$/,'')+(d.solde?'-DGD':'')].filter(Boolean).join('-')}
 async function feuillesEnImages(html){const css=[...document.styleSheets].map(s=>{try{return [...s.cssRules].map(r=>r.cssText).join('\n')}catch(e){return ''}}).join('\n').replace(/:root/g,'.foroot');
  const box=document.createElement('div');box.style.cssText='position:fixed;left:-12000px;top:0;width:900px';box.innerHTML=`<div class="paperwrap"><div class="sheet">${html}</div></div>`;document.body.append(box);
  await Promise.all([...box.querySelectorAll('img')].map(i=>i.complete?0:new Promise(ok=>{i.onload=i.onerror=ok})));const out=[];
@@ -3342,31 +3512,34 @@ async function feuillesEnImages(html){const css=[...document.styleSheets].map(s=
   const img=new Image();await new Promise((ok,ko)=>{img.onload=ok;img.onerror=()=>ko(new Error('Rendu de la page impossible dans ce navigateur'));img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)});
   const k=2.5,ph=Math.round(W*297/210);if(H>ph+8&&H<=ph*1.2){const f=ph/H;const c=document.createElement('canvas');c.width=Math.round(W*k);c.height=Math.round(ph*k);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.scale(k,k);x.drawImage(img,(W-W*f)/2,0,W*f,ph);out.push(c.toDataURL('image/jpeg',0.9));continue}for(let y=0;y<H-8;y+=ph){const c=document.createElement('canvas');c.width=Math.round(W*k);c.height=Math.round(ph*k);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.scale(k,k);x.drawImage(img,0,-y);out.push(c.toDataURL('image/jpeg',0.9))}}}
  finally{box.remove()}return out}
+/* enregistrement d'un PDF : choix du dossier (Chrome/Edge), sinon Téléchargements */
+function enregistrerPDF(nom,dat,id,lab,startIn){download(nom,dat,'application/pdf',{startIn})}
 async function exporterChorus(n){const a=A(),d=a.decomptes[n];const R=calc(a);const P=a.prix||{};const vise=await idb('readonly',s=>s.get(`vise:${a.id}:${d.num}`)).catch(()=>null);
  const tit=a.intervenants.find(i=>i.type==='titulaire')||a.intervenants[0];
- const ov=modal('Export Chorus Pro',`<p class="hint">Un seul PDF, dans l’ordre de ton dépôt : situation de l’entreprise visée, état de ${P.type==='actualisation'?'l’actualisation':'révision'} des prix, certificat de paiement${d.solde?', décompte général':''}.</p>
- <div class="grid"><label class="f">Code du lot (facultatif)<span class="row" style="gap:6px"><input id="chLot" value="${esc(a.codeLot||'')}" placeholder="facultatif"><select id="chLotPos" aria-label="Position du code"><option value="">après les initiales</option><option value="1"${a.codeLotAvant?' selected':''}>avant les initiales</option></select></span></label><label class="f">Nom du fichier<input id="chNom" value="${esc(nomChorus(a,d))}"></label></div>
- <label class="f" style="margin-top:6px">Ordre des pièces<select id="chOrd"><option value="sit"${a.chorusOrdre!=='cert'?' selected':''}>Situation visée, puis révision et certificat</option><option value="cert"${a.chorusOrdre==='cert'?' selected':''}>Certificat, puis révision et situation visée</option></select></label>
+ const ov=modal('Export Chorus Pro',`<p class="hint">Un PDF, par défaut dans cet ordre : certificat de paiement, état de ${P.type==='actualisation'?'l’actualisation':'révision'} des prix, puis situation de l’entreprise visée${d.solde?' ; le décompte général est créé dans un PDF séparé':''}.</p>
+ <div class="grid"><label class="f">Code du lot (facultatif)<span class="row" style="gap:6px"><input id="chLot" value="${esc(a.codeLot||lotDe(a))}" placeholder="facultatif"><select id="chLotPos" aria-label="Position du code"><option value="1"${a.codeLotApres!==true?' selected':''}>avant les initiales</option><option value=""${a.codeLotApres===true?' selected':''}>après les initiales</option></select></span></label><label class="f">Nom du fichier<input id="chNom" value="${esc(nomChorus(a,d))}"></label></div>
+ <label class="f" style="margin-top:6px">Ordre des pièces<select id="chOrd"><option value="cert"${a.ordreChorus!=='sit'?' selected':''}>Certificat, puis révision et situation visée</option><option value="sit"${a.ordreChorus==='sit'?' selected':''}>Situation visée, puis révision et certificat</option></select></label>
  <label class="f">Certificat de<select id="chInt">${a.intervenants.map(i=>`<option value="${i.id}"${i===tit?' selected':''}>${esc(i.nom)}${i.type==='titulaire'?' (titulaire)':''}</option>`).join('')}</select></label>
  <p style="margin:10px 0 4px"><b>Pièces</b></p>
  <label class="row" style="gap:6px"><input type="checkbox" id="chSit" checked> Situation visée — ${vise?'<span class="pill ok">dernier visa enregistré</span>':'<span class="pill warn">pas encore visée sur ce poste</span>'} <label class="btn sm" style="display:inline-flex;align-items:center">${vise?'Autre fichier…':'Choisir la situation visée (PDF)…'}<input type="file" id="chFic" accept=".pdf" hidden></label> <span id="chFicN" class="hint" style="margin:0"></span></label>
  ${P.type!=='ferme'?`<label class="row" style="gap:6px"><input type="checkbox" id="chRev" checked> État de ${P.type==='actualisation'?'l’actualisation':'révision'} des prix</label>`:''}
  <label class="row" style="gap:6px"><input type="checkbox" id="chCert" checked> Certificat de paiement</label>
  <label class="row" style="gap:6px"><input type="checkbox" id="chDgd" ${d.solde?'checked':''}> Décompte général</label>`,`<button class="btn pri" id="chGo">Créer le PDF</button>`);
- $('#chLot').oninput=e=>{a.codeLot=e.target.value;$('#chNom').value=nomChorus(a,d)};$('#chLotPos').onchange=e=>{a.codeLotAvant=!!e.target.value;$('#chNom').value=nomChorus(a,d)};let fic=null;$('#chFic').onchange=e=>{fic=e.target.files[0];$('#chFicN').textContent=fic?fic.name:''};
+ $('#chLot').oninput=e=>{a.codeLot=e.target.value;$('#chNom').value=nomChorus(a,d)};$('#chLotPos').onchange=e=>{a.codeLotApres=!e.target.value;$('#chNom').value=nomChorus(a,d)};let fic=null;$('#chFic').onchange=e=>{fic=e.target.files[0];$('#chFicN').textContent=fic?fic.name:''};
  $('#chGo').onclick=async()=>{const b=$('#chGo');b.disabled=true;b.textContent='Assemblage…';
-  try{a.chorusOrdre=$('#chOrd').value;save();await loadJS('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js');const {PDFDocument}=PDFLib;const out=await PDFDocument.create();
+  try{a.ordreChorus=$('#chOrd').value;save();await loadJS('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js');const {PDFDocument}=PDFLib;const out=await PDFDocument.create();
    const ajSit=async()=>{if($('#chSit').checked){const src=fic?new Uint8Array(await fic.arrayBuffer()):vise;if(!src)throw new Error('Pas de situation visée : vise-la d’abord (bouton « Viser la situation PDF ») ou choisis le fichier visé.');
     const s=await PDFDocument.load(src,{ignoreEncryption:true});for(const pg of await out.copyPages(s,s.getPageIndices()))out.addPage(pg)}};
-   const html=[];const id=$('#chInt').value;const cert=a.chorusOrdre==='cert';if(!cert)await ajSit();
+   const html=[];const id=$('#chInt').value;const cert=a.ordreChorus!=='sit';if(!cert)await ajSit();
    if(cert&&$('#chCert').checked)html.push(docHTML('cert',n,id));
    if($('#chRev')&&$('#chRev').checked)html.push(docHTML(P.type==='actualisation'?'act':'rev',n,id));
    if(!cert&&$('#chCert').checked)html.push(docHTML('cert',n,id));
-   if($('#chDgd').checked)html.push(docHTML('dgd',n,id));
    for(const h of html)for(const u of await feuillesEnImages(h)){const im=await out.embedJpg(d64(u));const pg=out.addPage([595.28,841.89]);pg.drawImage(im,{x:0,y:0,width:595.28,height:841.89})}
    if(cert)await ajSit();
    if(!out.getPageCount())throw new Error('Aucune pièce choisie');
-   out.setTitle($('#chNom').value);download(fname($('#chNom').value)+'.pdf',await out.save(),'application/pdf');closeModal();toast('PDF Chorus Pro créé')}
+   out.setTitle($('#chNom').value);const L=[{nom:fname($('#chNom').value)+'.pdf',data:await out.save(),type:'application/pdf'}];
+   if($('#chDgd').checked){const o2=await PDFDocument.create();for(const u of await feuillesEnImages(docHTML('dgd',n,id))){const im=await o2.embedJpg(d64(u));const pg=o2.addPage([595.28,841.89]);pg.drawImage(im,{x:0,y:0,width:595.28,height:841.89})}const nd=nomPDF(a,'dgd',{n});o2.setTitle(nd);L.push({nom:nd+'.pdf',data:await o2.save(),type:'application/pdf'})}
+   closeModal();if(L.length>1)downloadPlusieurs(L,'Export Chorus Pro');else download(L[0].nom,L[0].data,L[0].type)}
   catch(x){b.disabled=false;b.textContent='Créer le PDF';toast(x.message||String(x))}}}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a="chorus"]');if(b)exporterChorus(+b.dataset.i)});
 
@@ -3615,11 +3788,7 @@ function viserSituation(n,fichier){const a=A(),d=a.decomptes[n];
      men.forEach((l,i)=>pg.drawText(l,{x:z.x+4*mm,y:z.y+bh-3*mm-(i+1)*lh+2.5,size:fs,font,color:rgb(0.05,0.05,0.1)}))}});
    if(nonVides.length)setTimeout(()=>toast('Pas d’espace entièrement blanc pour : '+nonVides.join(', ')+' — placé à l’endroit le moins chargé, vérifie le PDF'),600);
    const out=await doc.save();try{await idb('readwrite',s=>s.put(out,`vise:${a.id}:${d.num}`))}catch(x){}const nomV=fname(`${d.facture||'Situation'}_situation${d.num}_visee`)+'.pdf';closeModal();
-   if(window.showSaveFilePicker){const m2=modal('Situation visée',`<p>${menDeja?'La mention « Vu et vérifié » était déjà présente : elle n’a pas été réécrite.<br>':''}Où enregistrer <b>${esc(nomV)}</b> ?</p><p class="hint">« À côté de la situation » ouvre la fenêtre d’enregistrement directement dans le dossier de la situation d’origine${f._h?'':' (ou dans le dernier dossier utilisé)'} : il suffit de cliquer sur Enregistrer.</p>`,
-     '<button class="btn pri" id="svVis">Enregistrer à côté de la situation</button><button class="btn" id="dlVis">Télécharger</button>');
-    m2.querySelector('#dlVis').onclick=()=>{download(nomV,out,'application/pdf');closeModal();toast('Situation visée téléchargée')};
-    m2.querySelector('#svVis').onclick=async()=>{try{const h=await showSaveFilePicker({id:'situations',startIn:f._h||'documents',suggestedName:nomV,types:[{description:'PDF',accept:{'application/pdf':['.pdf']}}]});const w=await h.createWritable();await w.write(out);await w.close();closeModal();toast('Situation visée enregistrée dans « '+h.name+' »')}catch(x){if(x&&x.name==='AbortError')return;download(nomV,out,'application/pdf');closeModal();toast('Enregistrement impossible : situation visée téléchargée')}}}
-   else{download(nomV,out,'application/pdf');toast(menDeja?'Situation visée (mention « Vu et vérifié » déjà présente, non réécrite)':'Situation visée téléchargée')}
+   download(nomV,out,'application/pdf',{startIn:f._h||undefined,bouton:'Enregistrer à côté de la situation…',texte:menDeja?'La mention « Vu et vérifié » était déjà présente : elle n’a pas été réécrite.':''})
   }catch(x){modal('Visa impossible',`<p>${esc(x.message||x)}</p><p class="hint">Si le PDF est protégé, imprime-le d'abord en PDF (« Microsoft Print to PDF »), puis recommence.</p>`)}};
  ov.querySelector('#vFile').onchange=ev=>{const f=ev.target.files[0];if(f)go(f)};
  if(window.showOpenFilePicker)ov.querySelector('#vFile').closest('label').addEventListener('click',async e=>{if(e.target.id==='vFile')return;e.preventDefault();try{const [h]=await showOpenFilePicker({id:'situations',types:[{description:'PDF',accept:{'application/pdf':['.pdf']}}]});const f=await h.getFile();f._h=h;go(f)}catch(x){if(x&&x.name!=='AbortError')ov.querySelector('#vFile').click()}});if(fichier)$('#vGo').onclick=()=>go(fichier)}
