@@ -1605,6 +1605,7 @@ const ENCRE=new Map();
 function detecterEncre(u){if(ENCRE.has(u))return;ENCRE.set(u,null);const img=new Image();img.onload=()=>{try{const r=Math.min(1,240/Math.max(img.width,img.height)),w=Math.max(1,Math.round(img.width*r)),h=Math.max(1,Math.round(img.height*r));const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.drawImage(img,0,0,w,h);const D=x.getImageData(0,0,w,h).data;let n=0,b=0;for(let i=0;i<D.length;i+=4){if(D[i+3]<128)continue;const R=D[i],G=D[i+1],B=D[i+2];if(Math.abs(R-B)<30&&Math.abs(G-B)<30&&Math.max(R,G,B)<190)n++;else if(B>R+40)b++}ENCRE.set(u,n>0.1*b&&n>8?'noir':'bleu');render()}catch(e){ENCRE.set(u,'bleu')}};img.src=u}
 function encreVar(s,kind,j){const f=kind==='tampons'?'encT':'encV';const m=s[f]&&s[f][j];if(m)return m;const u=s[kind][j];if(!ENCRE.has(u))detecterEncre(u);return ENCRE.get(u)||'?'}
 const stylo=()=>(S.visa&&S.visa.stylo)||'bleu';
+function encreP(u){return new Promise(res=>{const v=ENCRE.get(u);if(v){res(v);return}if(!ENCRE.has(u))detecterEncre(u);let k=0;const t=setInterval(()=>{const w=ENCRE.get(u);if(w||++k>60){clearInterval(t);res(w||'bleu')}},50)})}
 function varsStylo(s,kind){const L=s[kind].map((u,j)=>j);const st=stylo();const P=L.filter(j=>{const e=encreVar(s,kind,j);return e===st||e==='?'});return (P.length?P:L).map(j=>s[kind][j])}
 function choixVar(kind,k){const s=sigActif();if(!s||!s[kind].length)return null;const L=s[kind].map((u,j)=>j);const st=stylo();const pool=L.filter(j=>{const e=encreVar(s,kind,j);return e===st||e==='?'});const P=pool.length?pool:L;return s[kind][P[Math.abs(k|0)%P.length]]}
 const varTampon=k=>choixVar('tampons',k);
@@ -2477,7 +2478,7 @@ document.addEventListener('change',e=>{const el=e.target;if(!el.classList||!el.c
  else D.ov[k]={...(D.ov[k]||{}),...ch};
  save();const go=()=>{const sy=scrollY;render();scrollTo(0,sy)};if(el.type==='date'&&document.activeElement===el)el.addEventListener('blur',()=>setTimeout(go,0),{once:true});else go()});
 document.addEventListener('change',e=>{const el=e.target;if(!el.classList||!el.classList.contains('selSign'))return;const a=A(),V=visaNorm();if(a)a.signataire=el.value;V.actif=el.value;visaSave();save();
- const sg=V.sign.find(x=>x.id===el.value);if(el.id==='selSignV'){const ov=$('#ov');if(ov){const p=ov.querySelector('.hint b');if(p)p.textContent=sg&&sg.nom||'sans nom'};toast('Signataire : '+(sg&&sg.nom||''));return}render()});
+ const sg=V.sign.find(x=>x.id===el.value);if(el.id==='selSignV'){setTimeout(()=>window.__majSty&&window.__majSty(),0);const ov=$('#ov');if(ov){const p=ov.querySelector('.hint b');if(p)p.textContent=sg&&sg.nom||'sans nom'};toast('Signataire : '+(sg&&sg.nom||''));return}render()});
 /* années limitées à 4 chiffres dans les champs date (le curseur passe tout seul au champ suivant) */
 {const borne=()=>document.querySelectorAll('input[type=date]:not([max]),input[type=month]:not([max])').forEach(x=>{const m=x.type==='month';x.max=m?'2099-12':'2099-12-31';if(!x.min)x.min=m?'1990-01':'1990-01-01'});new MutationObserver(borne).observe(document.body,{childList:true,subtree:true});borne()}
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b){S.tab=b.dataset.tab;render();scrollTo(0,0)}});
@@ -3541,6 +3542,7 @@ function viserSituation(n,fichier){const a=A(),d=a.decomptes[n];
  const V=S.visaOpt=S.visaOpt||{dateur:true,vu:true,mention:true,toutes:true,pos:'bc',taille:48};
  const ov=modal(`Viser la situation — décompte n° ${esc(d.num)}`,`<div class="grid">
   <div style="grid-column:1/-1">${selSign('selSignV')}</div>
+  <div style="grid-column:1/-1" class="row" id="vStyBox"></div>
   <label class="pdfl" style="cursor:pointer"><input type="checkbox" id="vDat" ${V.dateur?'checked':''}><span class="tx"><b>Tampon dateur « REÇU LE »</b> en haut de la 1re page</span></label>
   <label class="f">Date de réception (tampon dateur)<input type="date" id="vDate" value="${esc(d.dateReception||today())}"><span class="hint" style="margin:0;font-weight:500">${d.dateReception?'Reprise du décompte, modifiable':'Non saisie dans le décompte : vérifie-la'}</span></label>
   <label class="pdfl" style="cursor:pointer"><input type="checkbox" id="vTp" ${V.toutes?'checked':''}><span class="tx"><b>Tampon + signature</b> sur chaque page (sinon dernière page seulement)</span></label>
@@ -3560,11 +3562,14 @@ function viserSituation(n,fichier){const a=A(),d=a.decomptes[n];
   return `Vu et vérifié par le maître d'œuvre\nELLIPSE Géomètres-Experts\nPour devenir le décompte n° ${numSit(d)}`};
  const majCadre=()=>{$('#vIntL').style.display=$('#vMod').value==='fac'?'':'none';$('#vMen').value=texteCadre()};
  $('#vMod').onchange=majCadre;$('#vInt').onchange=majCadre;majCadre();
+ const majSty=async()=>{const SG=sigActif(),B=$('#vStyBox');if(!B||!SG)return;const st=stylo();await Promise.all([...SG.tampons,...(SG.vus||[])].map(encreP));
+  B.innerHTML=`<b style="margin-right:6px">Stylo</b>${['bleu','noir'].map(c=>`<label class="pdfl" style="cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:4px 10px"><input type="radio" name="vStylo" value="${c}" ${st===c?'checked':''}> <span style="color:${c==='noir'?'#111':'#1d4ed8'};font-weight:600">${c}</span></label>`).join('')}<span style="display:inline-flex;gap:4px;margin-left:8px">${varsStylo(SG,'tampons').map(u=>`<img src="${u}" alt="" style="height:34px">`).join('')}${varsStylo(SG,'vus').map(u=>`<img src="${u}" alt="" style="height:26px">`).join('')}</span><span class="hint" style="margin:0 0 0 8px">seules ces variantes (même couleur) seront utilisées</span>`;
+  B.querySelectorAll('[name=vStylo]').forEach(r=>r.onchange=()=>{visaNorm().stylo=r.value;visaSave();majSty()})};majSty();window.__majSty=majSty;
  const go=async f=>{const SG=sigActif();if(!SG||!SG.tampons.length){toast(`Aucun tampon chargé pour ${SG&&SG.nom||'ce signataire'} : ajoute-le dans Documents › Tampons et signatures`);return}
   V.modele=$('#vMod').value;
   Object.assign(V,{dateur:$('#vDat').checked,toutes:$('#vTp').checked,vu:$('#vVu').checked,mention:$('#vMenOk').checked,pos:$('#vPos').value,taille:parseN($('#vTai').value)||48});save();
   const pageForcee=parseInt($('#vPage').value,10)||0;const dateRecu=$('#vDate').value;if(dateRecu&&dateRecu!==d.dateReception){d.dateReception=dateRecu;save()}const _d0=0,men=$('#vMen').value.replace(/[\u202f\u00a0\u2009]/g,' ').replace(/[^\n\x20-\x7e\u00a0-\u00ff€œŒ’‘“”–—…•]/g,'').split('\n').filter(x=>x.trim());
-  try{await loadJS('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js');const {PDFDocument,StandardFonts,rgb}=PDFLib;
+  try{await Promise.all([...SG.tampons,...(SG.vus||[])].map(encreP));await loadJS('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js');const {PDFDocument,StandardFonts,rgb}=PDFLib;
    const doc=await PDFDocument.load(await f.arrayBuffer(),{ignoreEncryption:true});const STS=[];for(const u of varsStylo(SG,'tampons'))STS.push(await doc.embedPng(d64(u)));const PAS=[];if(V.vu)for(const u of varsStylo(SG,'vus'))PAS.push(await doc.embedPng(d64(u)));
    const hd=S.visa.dateur?await doc.embedPng(d64(S.visa.dateur)):null;const {degrees}=PDFLib;const alea=Math.floor(Math.random()*97);
    const font=await doc.embedFont(StandardFonts.Helvetica),bold=await doc.embedFont(StandardFonts.HelveticaBold);const mm=2.8346;const W=V.taille*mm;const pos=V.pos;
