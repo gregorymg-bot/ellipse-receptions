@@ -59,6 +59,7 @@ table.t td.r,table.t th.r{text-align:right;font-variant-numeric:tabular-nums;whi
 .sum .pay b{color:var(--mg);font-size:17px}
 .formula{font-family:Consolas,monospace;font-size:14px;background:#f6f6f8;padding:8px 10px;border-radius:8px;overflow-x:auto;white-space:nowrap}
 /* Aperçu */
+.sheet.paysage{width:297mm;min-height:210mm;padding:5mm 9mm}
 .docbar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:16px}
 .paperwrap{overflow-x:auto;padding:4px 0}
 .sheet{background:#fff;width:210mm;min-height:297mm;margin:0 auto;padding:6mm 12mm;box-shadow:0 2px 14px #0002;font:10pt/1.35 Arial,Helvetica,sans-serif;color:#000}
@@ -104,11 +105,11 @@ table.t td.r,table.t th.r{text-align:right;font-variant-numeric:tabular-nums;whi
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--dk);color:#fff;padding:10px 16px;border-radius:9px;font-size:14px;z-index:10}
 @media(max-width:600px){.grid .w2{grid-column:auto}.brand{width:100%}}
 @media print{
-  @page{size:A4;margin:0}
+  @page{size:A4;margin:0}@page pay{size:A4 landscape;margin:0}
   body{background:#fff}
   body>*:not(#print){display:none!important}
   #print{display:block!important}
-  #print .sheet{box-shadow:none;margin:0;min-height:0;height:297mm;overflow:hidden;page-break-after:always}#print .sheet:last-child{page-break-after:auto}
+  #print .sheet{box-shadow:none;margin:0;min-height:0;height:297mm;overflow:hidden;page-break-after:always}#print .sheet.paysage{page:pay;height:210mm;width:297mm}#print .sheet:last-child{page-break-after:auto}
 }
 #print{display:none}
 body.chantier header.top .btn,body.chantier header.top label.btn,body.chantier header.top p{display:none!important}
@@ -594,6 +595,21 @@ function puQte(L, apresUnite) {
   if (v.length >= 2) return { q: v[0], pu: v[1] };
   return { pu: v.length ? v[0] : null, q: null };
 }
+/* page « Répartition des sous-traitants à paiements directs » d'une situation : cumul du marché, cumul de chaque sous-traitant, reste du titulaire (TTC) */
+function lireRepartition(lignes) {
+  const L = (lignes || []).map(l => String(l.t || '').replace(/\s+/g, ' ').trim());
+  let i0 = L.findIndex(t => /r[ée]partition des sous.?traitants/i.test(t)); if (i0 < 0) i0 = L.findIndex(t => /paiements? directs? sous.?traitant/i.test(t)) - 6; if (i0 < -1) return null; i0 = Math.max(0, i0);
+  const cum = v => v.length >= 2 ? v[v.length - 1] : 0; const out = { st: [] }; let fin = Math.min(L.length, i0 + 60);
+  for (let k = i0; k < fin; k++) { const t = L[k];
+    if (/^montant (du march[ée]|h\.?t)/i.test(t) && out.totalHT == null) { const v = montantsDans(t); if (v.length >= 2) out.totalHT = cum(v); continue; }
+    if (/^montant t\.?t\.?c/i.test(t) && out.ttc == null) { const v = montantsDans(t); if (v.length >= 2) out.ttc = cum(v); continue; }
+    const m = t.match(/d[ée]duction.*?sous.?traitant\s*:?\s*(.*)$/i);
+    if (m) { const v = montantsDans(m[1]); let nom = m[1].replace(/-?\d[\d  .,]*\d|-?\d/g, ' ').replace(/€/g, '').replace(/\s+/g, ' ').trim();
+      const nx = L[k + 1] || ''; if (nx && !/\d/.test(nx) && /^[A-ZÀ-Ÿ0-9 '&.\-]+$/.test(nx) && !/^(reste|montant|page)/i.test(nx)) { nom = (nom + ' ' + nx).trim(); k++; }
+      out.st.push({ nom, cumul: cum(v), marche: v[0] || 0 }); continue; }
+    if (/^reste pour le titulaire/i.test(t)) { const v = montantsDans(t); out.resteTTC = cum(v); break; } }
+  return out.totalHT != null && out.st.length ? out : null;
+}
 function lireReference(rows, opt = {}) {
   const ref = {}, parCode = {}; let n = 0, ch = '', pend = null, H = null, qLue = false; const qVides = [];
   // tableur : la ligne d'en-tête (Désignation | N° Prix | Unité | Prix unitaire | Quantité | Total) donne la place de chaque colonne
@@ -667,7 +683,7 @@ function controlerSituation(sit, ref, antBase, tva) {
   if (T.tva != null && T.situationHT != null && Math.abs(T.tva - r2(T.situationHT * tva)) > 0.01) add('warn', 'TVA', `TVA : ${T.tva} affichée, ${r2(T.situationHT * tva)} attendue.`);
   return { anomalies: an, somme, cumul, mois, nbLignes: sit.lignes.length };
 }
-if (typeof module !== 'undefined') Object.assign(module.exports, { lireLignesSituation, lireReference, controlerSituation, numTok });
+if (typeof module !== 'undefined') Object.assign(module.exports, { lireRepartition, lireLignesSituation, lireReference, controlerSituation, numTok });
 
 /* Lecture .xlsx sans bibliothèque (zip + XML) */
 async function lireXlsx(buf) {
@@ -1230,6 +1246,7 @@ function xlsxCree(feuilles, opt = {}) {
     Object.keys(F.haut || {}).forEach(k => { if (!rows[k]) rows[k] = []; });
     const sd = Object.keys(rows).map(Number).sort((x, y) => x - y).map(r => { const cs = rows[r].sort((x, y) => cn(x[0]) - cn(y[0])).map(([L, c]) => { const s2 = sid(c.s); const ra = `r="${L}${r}"${s2 ? ` s="${s2}"` : ''}`;
         if (c.f != null) return `<c ${ra}${typeof c.v === 'string' ? ' t="str"' : ''}><f>${xEsc(String(c.f).replace(/^=/, ''))}</f>${c.v != null && c.v !== '' ? `<v>${xEsc(c.v)}</v>` : ''}</c>`;
+        if (c.rich) return `<c ${ra} t="inlineStr"><is>${c.rich.map(x => `<r><rPr>${x.b ? '<b/>' : ''}${x.i ? '<i/>' : ''}${x.u ? '<u/>' : ''}<sz val="${x.sz || (c.s && c.s.sz) || 10}"/><color rgb="FF${x.col || (c.s && c.s.col) || '000000'}"/><rFont val="Arial"/><family val="2"/></rPr><t xml:space="preserve">${xEsc(x.t)}</t></r>`).join('')}</is></c>`;
         if (c.v == null || c.v === '') return `<c ${ra}/>`;
         if (typeof c.v === 'number') return isFinite(c.v) ? `<c ${ra}><v>${c.v}</v></c>` : `<c ${ra}/>`;
         return `<c ${ra} t="inlineStr"><is><t xml:space="preserve">${xEsc(c.v)}</t></is></c>`; }).join('');
@@ -2463,19 +2480,43 @@ function docCert(a,R,n){const o=R.rows[n];if(!o)return '<p>Aucun décompte.</p>'
  <div class="lettres">Le maître d'œuvre propose le paiement de la somme de <b>${eur(t.net)}</b><br>soit : <b>${enLettres(t.net)}</b>.</div>
  <div class="sig">${sigMoe(a,o.d.date)}${sigMoa(a,"Vu et certifié — bon pour paiement")}</div>`}
 
-function docEcl(a,R,n){const o=R.rows[n];if(!o)return '<p>Aucun décompte.</p>';const T=nb(num(a.tva),1);
- const cell=(l,k,auto)=>auto&&k==='tva'?'<td class="r">Autoliq.</td>':td(k==='tva'?l.tva+l.autoliq:l[k]);
- const line=it=>{const auto=it.type!=='titulaire'&&it.autoliq;const c=o.cum[it.id],p=o.ant[it.id],l=o.lignes[it.id];
-  return `<tr><td><b>${roleNom(a,it)} :</b> ${esc(it.nom)}</td>${cell(c,'ht',auto)}${cell(c,'tva',auto)}${td(c.net)}${cell(p,'ht',auto)}${cell(p,'tva',auto)}${td(p.net)}${cell(l,'ht',auto)}${cell(l,'tva',auto)}<td class="r"><b>${nb(l.net)}</b></td></tr>`};
- const C=o.cumTot,P=o.antTot,t=o.tot;const ded=C.rg||C.pen||C.remb;
- return `${entete(a)}<h1>ÉTAT D'ÉCLATEMENT DU DÉCOMPTE N° ${esc(numSit(o.d))}</h1>
- <table class="ecl"><tr><th rowspan="2" style="width:19%">Bénéficiaire</th><th colspan="3">Montant total</th><th colspan="3">Décomptes antérieurs</th><th colspan="3">Montant du décompte</th></tr>
- <tr><th>H.T</th><th>TVA ${T} %</th><th>Cumul à payer</th><th>H.T</th><th>TVA ${T} %</th><th>Net payé</th><th>H.T</th><th>TVA ${T} %</th><th>Net à payer</th></tr>
- ${a.intervenants.map(line).join('')}
- <tr class="tot"><td>Montant total du décompte</td>${td(C.ht)}${td(C.tva+C.autoliq)}${td(C.net)}${td(P.ht)}${td(P.tva+P.autoliq)}${td(P.net)}${td(t.ht)}${td(t.tva+t.autoliq)}${td(t.net)}</tr></table>
- <p class="small">${C.autoliq?'La TVA du titulaire comprend la TVA autoliquidée des sous-traitants. ':''}${ded?'Les montants à payer tiennent compte des retenues (garantie, avance, pénalités) détaillées sur le certificat de paiement.':''}</p>
- <div class="sig"><div></div>${sigMoe(a,o.d.date)}</div>`}
-
+/* état d'éclatement (présentation habituelle, A4 paysage) : titulaire avec la TVA autoliquidée de chaque sous-traitant, puis les sous-traitants */
+function eclModele(a,R,n){const o=R.rows[n];if(!o)return null;const tx=num(a.tva)/100;const ints=a.intervenants;const tit=ints.find(i=>i.type==='titulaire')||ints[0];
+ const auto=it=>it!==tit&&it.type!=='cot'&&!!it.autoliq;const tr=(c,p)=>{const m={};['ht','tva','net'].forEach(k=>m[k]=r2((c[k]||0)-(p[k]||0)));return m};
+ const v=(L,it,al)=>{const x=L[it.id]||{};if(al)return {tva:r2((x.ht||0)*tx)};const tva=auto(it)?0:r2(x.tva||0);return {ht:r2(x.ht||0),tva,net:r2((x.ht||0)+tva)}};
+ const lig=(kind,it,al)=>{const C=v(o.cum,it,al),P=v(o.ant,it,al);if(al){C.net=C.tva;P.net=P.tva}return {kind,it,auto:auto(it),C,P,M:tr(C,P)}};
+ const L=[lig('tit',tit)];const AL=ints.filter(auto).map(it=>lig('al',it,true));L.push(...AL);
+ if(AL.length){const t={kind:'altot'};['C','P','M'].forEach(k=>{t[k]={tva:r2(AL.reduce((s2,x)=>s2+x[k].tva,0))};t[k].net=t[k].tva});L.push(t)}
+ ints.filter(it=>it!==tit&&it.type==='cot').forEach(it=>L.push(lig('cot',it)));ints.filter(it=>it!==tit&&it.type!=='cot').forEach(it=>L.push(lig('st',it)));
+ const T={};['C','P','M'].forEach(k=>{const z=L.filter(x=>x.kind!=='altot');T[k]={ht:r2(z.reduce((s2,x)=>s2+(x[k].ht||0),0)),tva:r2(z.reduce((s2,x)=>s2+(x[k].tva||0),0))};T[k].net=r2(T[k].ht+T[k].tva)});
+ const ret=['rg','pen','remb'].some(k=>o.cumTot[k]);return {o,tit,L,T,ret,tx}}
+function eclEntete(a){const bc=a.typeMarche==='bc';const obj=bc?(a.objetAC||''):'';const intit=bc?a.chantier:(a.chantier||'');return {obj,intit:String(intit||'').replace(/\n/g,' ').trim(),lot:a.lot&&!/unique/i.test(a.lot)?a.lot:''}}
+function docEcl(a,R,n){const m=eclModele(a,R,n);if(!m)return '<p>Aucun décompte.</p>';const {o,L,T}=m;const Tx=nb(num(a.tva),1);const E=eclEntete(a);
+ const f=(v,cl)=>`<td class="r${cl?' '+cl:''}">${v==null?'':nb(v)}</td>`,au='<td class="r au">Autoliquidation</td>',gr='<td class="gr"></td>';
+ const lab=x=>x.kind==='tit'?`${roleNom(a,x.it)} : <b>${esc(x.it.nom)}</b>`:x.kind==='al'?`dont autoliquidation TVA : ${esc(x.it.nom)}`:x.kind==='altot'?'Total autoliquidation TVA des sous-traitants':`${x.kind==='cot'?'Co-traitant':'Sous-traitant'} : <b>${esc(x.it.nom)}</b>`;
+ const grp=(x,k,last)=>x.kind==='al'||x.kind==='altot'?gr+f(x[k].tva)+f(x[k].net,'b'):f(x[k].ht,'b')+(x.auto?au:f(x[k].tva))+f(x[k].net,'b');
+ const tr=x=>`<tr class="${x.kind}"><td class="lb">${lab(x)}</td>${grp(x,'C')}${grp(x,'P')}${grp(x,'M')}</tr>`;
+ let body='';L.forEach((x,k)=>{if(x.kind==='st'||x.kind==='cot'||(x.kind==='tit'))body+='<tr class="sp"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>';body+=tr(x)});
+ return `<i class="pysg"></i><style>.ecl3{font:9pt Arial,Helvetica,sans-serif}.ecl3 .hdl{display:flex;align-items:flex-start;gap:6mm;margin:0 0 1mm}.ecl3 .hdl img{width:118mm;display:block}
+ .ecl3 .obj{display:grid;grid-template-columns:72mm 1fr;gap:2mm;font-size:10pt;margin:3mm 0 1.5mm}.ecl3 .obj b{font-size:10pt}.ecl3 .intit{margin:1mm 0 1.5mm 8mm;font-weight:bold;text-decoration:underline;color:#604a7b;font-size:10pt}.ecl3 .ref{font-size:10pt;margin:0 0 3mm}
+ .ecl3 h2{text-align:center;font-size:15pt;margin:0 0 3mm 30%;text-decoration:none}
+ .ecl3 table{border-collapse:collapse;width:100%;table-layout:fixed;margin:0}.ecl3 th,.ecl3 td{border:0;border-left:1px solid #000;border-right:1px solid #000;padding:.9mm 1.4mm;font-size:8.6pt;white-space:nowrap}
+ .ecl3 thead th{border:1px solid #000;font-weight:normal}.ecl3 thead tr.s th{color:#e600e6;background:#ffff99}.ecl3 thead tr.s th.m{font-weight:bold}.ecl3 thead th.v,.ecl3 thead tr.s th.v{border:0;border-right:1px solid #000;background:none}
+ .ecl3 td.r{text-align:right}.ecl3 td.b{font-weight:bold}.ecl3 td.lb{font-size:9.5pt;white-space:normal}.ecl3 tr.sp td{height:2mm;padding:0}
+ .ecl3 tr.tit td.r{font-style:italic}.ecl3 tr.al td{font-style:italic;color:#4472c4;font-size:7.8pt}.ecl3 tr.al td.lb{font-size:7.8pt}.ecl3 td.gr{background:#bfbfbf}
+ .ecl3 tr.altot td{font-style:italic;font-weight:bold;color:#002060;background:#d9d9d9;font-size:7.8pt;border-bottom:1px solid #000}.ecl3 tr.altot td.gr{background:#bfbfbf}.ecl3 td.au{font-size:7.5pt;text-align:center}
+ .ecl3 tr.tot td{font-weight:bold;border-top:1px solid #000;border-bottom:1px solid #000;padding:2.2mm 1.4mm;font-size:9pt}.ecl3 tr.tot td.lb{font-size:10pt}.ecl3 tr.st td.lb,.ecl3 tr.cot td.lb{font-size:10pt}
+ .ecl3 .sgn{display:flex;justify-content:flex-end;margin-top:4mm}.ecl3 .sgn>div{width:95mm;text-align:center}.ecl3 .sgn p{margin:0 0 1mm}.ecl3 .sgn img{margin:1mm auto!important}.ecl3 .nt{font-size:8pt;margin:1.5mm 0 0}</style>
+ <div class="ecl3"><div class="hdl"><img src="${LOGO}" alt="ELLIPSE Géomètres-Experts"></div>
+ <div class="obj"><div>Objet : <b>${esc(a.moa||'')}</b>${a.dept?' '+esc(a.dept):''}</div><div><b>${esc(E.obj||(a.typeMarche==='bc'?'':''))}</b></div></div>
+ ${E.intit?`<div class="intit">${esc(E.intit)}${E.lot?' — '+esc(E.lot):''}</div>`:''}<div class="ref">Ref : ${esc(refMarche(a))}</div>
+ <h2>ETAT D'ECLATEMENT DU DECOMPTE N° ${esc(numSit(o.d))}</h2>
+ <table><colgroup><col style="width:25%">${'<col>'.repeat(9)}</colgroup><thead><tr><th class="v" style="border-right:1px solid #000"></th><th colspan="3">Montant total</th><th colspan="3">Décomptes antérieurs</th><th colspan="3">Montant du décompte</th></tr>
+ <tr class="s"><th class="v"></th><th>H.T</th><th>TVA ${Tx}%</th><th>cumul à payer</th><th>H.T</th><th>TVA ${Tx}%</th><th>net payé</th><th class="m">H.T</th><th class="m">TVA ${Tx}%</th><th class="m">net à payer</th></tr></thead>
+ <tbody>${body}<tr class="sp"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+ <tr class="tot"><td class="lb">Montant total du décompte</td>${['C','P','M'].map(k=>f(T[k].ht)+f(T[k].tva)+f(T[k].net)).join('')}</tr></tbody></table>
+ ${m.ret?'<p class="nt">Montants avant retenues (garantie, avance, pénalités) : le net versé est détaillé sur le certificat de paiement.</p>':''}
+ <div class="sgn">${sigMoe(a,o.d.date)}</div></div>`}
 function revTitre(a){const lot=a.lot?(/^lot/i.test(a.lot)?a.lot:'Lot '+a.lot):'';const tit=(a.intervenants.find(i=>i.type==='titulaire')||{}).nom;return `<p style="font-size:13pt;font-weight:bold;margin:0 0 2mm">$T</p><p style="margin:0 0 2mm"><b>${esc(a.moa)}</b><br>${esc(a.chantier).replace(/\n/g,'<br>')}${lot?' — '+esc(lot):''}<br>${tit?esc(tit)+' — ':''}${esc(a.marche)}</p>`}
 function idxLine(P,vals,lab){return P.termes.map(k=>`${esc(k.nom)} ${lab} = ${nbs(vals&&vals[k.nom])}`).join(' &nbsp;·&nbsp; ')}
 function fNum(P,vals,C){const inn=P.termes.map(k=>`${nbs(k.coef)} × ${nbs(vals[k.nom])}/${nbs(k.i0)}`).join(' + ');return (num(P.fixe)?`${nbs(P.fixe)} + ${nbs(+(1-num(P.fixe)).toFixed(4))} × (${inn})`:inn)+` = ${nb(C,6)}`}
@@ -2602,6 +2643,46 @@ function xlsxActualisation(a,R,n){const P=a.prix;const rows=R.rows.slice(0,n+1);
  return [{nom:'Actualisation',cols:[24,3,13,8,3,11,15,3],cel:C,merges:M,haut:H,images:[logoXlsx(80)]}]}
 
 /* ===== Export Excel du décompte général (formules) ===== */
+/* état d'éclatement en Excel, avec formules (présentation habituelle, A4 paysage) */
+function ratioImg(u){return new Promise(ok=>{if(!u){ok(0);return}const i=new Image();i.onload=()=>ok(i.naturalHeight/i.naturalWidth||0);i.onerror=()=>ok(0);i.src=u})}
+function xlsxEcl(a,R,n,rt){const m=eclModele(a,R,n);if(!m)throw new Error('Aucun décompte');const {o,L}=m;const C={},M=[],H={};const E=eclEntete(a);const tx=num(a.tva)/100,Tx=nb(num(a.tva),1);
+ const set=(ref,v,st,f)=>{C[ref]={v:v==null?null:v,s:st||{sz:10}};if(f)C[ref].f=f};const rich=(ref,runs,st)=>{C[ref]={rich:runs,s:st||{sz:11}}};
+ for(let k=1;k<=4;k++)H[k]=18;H[5]=24.75;
+ let r=6;rich('A'+r,[{t:'Objet : '},{t:a.moa||'',b:1}]);H[r]=18;
+ const objL=String(E.obj||'').trim();if(objL){const w=objL.length>70?objL.slice(0,objL.lastIndexOf(' ',70)>20?objL.lastIndexOf(' ',70):70):objL;set('B'+r,w,{b:1,sz:11});if(objL.length>w.length){r++;H[r]=18;set('B'+r,objL.slice(w.length).trim(),{b:1,sz:11})}}
+ r++;H[r]=18;if(E.intit){set('A'+r,'           '+E.intit+(E.lot?' — '+E.lot:''),{b:1,u:1,sz:11,col:'604A7B'});r++;H[r]=18}
+ set('A'+r,' Ref :  '+refMarche(a),{sz:11});r++;H[r]=13.5;r++;
+ set('E'+r,"ETAT D'ECLATEMENT DU DECOMPTE N° "+numSit(o.d),{b:1,sz:16,al:'c'});H[r]=21;r++;H[r]=7.5;r++;
+ const g={sz:11,al:'c',bd:'tb'};const rg=r;[['B','D','Montant total'],['E','G','Décomptes antérieurs'],['H','J','Montant du décompte']].forEach(([x,y,t])=>{set(x+r,t,{...g,bd:'tbl'});set(String.fromCharCode(x.charCodeAt(0)+1)+r,null,g);set(y+r,null,{...g,bd:'tbr'});M.push(`${x}${r}:${y}${r}`)});H[r]=18;r++;
+ const sh={sz:10,al:'c',col:'FF00FF',fill:'FFFF99',bd:'lr'},shb={...sh,b:1};set('A'+r,null,{bd:'r'});['H.T','TVA '+Tx+'%','cumul à  payer','H.T','TVA '+Tx+'%','net payé','H.T','TVA '+Tx+'%','net à  payer'].forEach((t,k)=>set(String.fromCharCode(66+k)+r,t,k>5?shb:sh));H[r]=18;r++;
+ const vide=h=>{['A','B','C','D','E','F','G','H','I','J'].forEach(c=>set(c+r,null,{bd:'lr'}));H[r]=h;r++};
+ const N=(st)=>({sz:10,al:'r',fmt:'n2',bd:'lr',...st});const refs={tit:null,al:[],st:[],cot:[],altot:null};const R0={};
+ vide(7.5);
+ L.forEach(x=>{if(x.kind==='st'||x.kind==='cot')vide(7.5);const q=r;
+  if(x.kind==='tit'){rich('A'+q,[{t:roleNom(a,x.it)+' : '},{t:x.it.nom,b:1}],{sz:11,bd:'lr'});const I={i:1};
+   set('B'+q,x.C.ht,N({...I,b:1}));set('C'+q,x.C.tva,N(I),`ROUND(B${q}*${tx},2)`);set('D'+q,x.C.net,N({...I,b:1}),`B${q}+C${q}`);
+   set('E'+q,x.P.ht,N({...I,b:1}));set('F'+q,x.P.tva,N(I),`ROUND(E${q}*${tx},2)`);set('G'+q,x.P.net,N({...I,b:1}),`E${q}+F${q}`);
+   set('H'+q,x.M.ht,N(I),`B${q}-E${q}`);set('I'+q,x.M.tva,N(I),`C${q}-F${q}`);set('J'+q,x.M.net,N({...I,b:1}),`H${q}+I${q}`);refs.tit=q;H[q]=15}
+  else if(x.kind==='al'){const A={i:1,col:'4472C4',sz:9};set('A'+q,'dont autoliquidation TVA : '+x.it.nom,{...A,bd:'lr'});const G2={fill:'BFBFBF',bd:'lr'};
+   set('B'+q,null,G2);set('E'+q,null,G2);set('H'+q,null,G2);R0[x.it.id]={q,x};refs.al.push(q);H[q]=13}
+  else if(x.kind==='altot'){const A={i:1,b:1,col:'002060',sz:9,fill:'D9D9D9'};set('A'+q,'Total autoliquidation TVA des sous-traitants',{...A,bd:'lrb'});const G2={fill:'BFBFBF',bd:'lrb'};
+   const a0=refs.al[0],a1=refs.al[refs.al.length-1];[['B',null],['C','C'],['D','D'],['E',null],['F','F'],['G','G'],['H',null],['I','I'],['J','J']].forEach(([c,s2])=>{if(!s2)set(c+q,null,G2);else{const k=c<'E'?'C':c<'H'?'P':'M';set(c+q,x[k][c==='C'||c==='F'||c==='I'?'tva':'net'],N({...A,bd:'lrb'}),`SUM(${c}${a0}:${c}${a1})`)}});refs.altot=q;H[q]=13}
+  else{rich('A'+q,[{t:(x.kind==='cot'?'Co-traitant':'Sous-Traitant')+' : '},{t:x.it.nom,b:1}],{sz:11,bd:'lr'});const au={sz:9,al:'r',bd:'lr'};
+   set('B'+q,x.C.ht,N({b:1}));set('E'+q,x.P.ht,N({b:1}));set('H'+q,x.M.ht,N(),`B${q}-E${q}`);
+   if(x.auto){set('C'+q,'Autoliquidation',au);set('F'+q,'Autoliquidation',au);set('I'+q,'Autoliquidation',au);set('D'+q,x.C.net,N({b:1}),`B${q}`);set('G'+q,x.P.net,N({b:1}),`E${q}`);set('J'+q,x.M.net,N({b:1}),`H${q}`);
+    const al=R0[x.it.id];if(al){const z=al.q,A={i:1,col:'4472C4',sz:9};set('C'+z,al.x.C.tva,N(A),`ROUND(B${q}*${tx},2)`);set('D'+z,al.x.C.net,N({...A,b:1}),`B${z}+C${z}`);set('F'+z,al.x.P.tva,N(A),`ROUND(E${q}*${tx},2)`);set('G'+z,al.x.P.net,N({...A,b:1}),`E${z}+F${z}`);set('I'+z,al.x.M.tva,N(A),`C${z}-F${z}`);set('J'+z,al.x.M.net,N({...A,b:1}),`H${z}+I${z}`)}}
+   else{set('C'+q,x.C.tva,N(),`ROUND(B${q}*${tx},2)`);set('F'+q,x.P.tva,N(),`ROUND(E${q}*${tx},2)`);set('I'+q,x.M.tva,N(),`C${q}-F${q}`);set('D'+q,x.C.net,N({b:1}),`B${q}+C${q}`);set('G'+q,x.P.net,N({b:1}),`E${q}+F${q}`);set('J'+q,x.M.net,N({b:1}),`H${q}+I${q}`)}
+   refs[x.kind].push(q);H[q]=18}
+  r++});
+ vide(7.5);vide(7.5);const q=r;const T=m.T;const B0={b:1,sz:10,al:'r',fmt:'n2',bd:'all'};set('A'+q,' Montant total du décompte',{b:1,sz:11,bd:'all'});
+ const htR=[refs.tit,...refs.cot,...refs.st],tvR=[refs.tit,...refs.cot,...refs.st.filter((z,k)=>!L.filter(x=>x.kind==='st')[k].auto)];
+ const sm=(c,rows,extra)=>(rows.map(z=>c+z).concat(extra||[]).join('+'))||'0';
+ [['B','C','D','C'],['E','F','G','P'],['H','I','J','M']].forEach(([h,t,c,k])=>{set(h+q,T[k].ht,B0,sm(h,htR));set(t+q,T[k].tva,B0,sm(t,tvR,refs.altot?[t+refs.altot]:[]));set(c+q,T[k].net,B0,`${h}${q}+${t}${q}`)});H[q]=18;r+=3;
+ if(m.ret){set('A'+(q+1),'Montants avant retenues (garantie, avance, pénalités) : le net versé est détaillé sur le certificat de paiement.',{sz:8,i:1});}
+ const sgD=o.d.date||today();set('G'+r,`Dressé à ${a.moeLieu||''}, le ${dl(sgD)}`,{sz:11,al:'c'});H[r]=18;r++;set('G'+r,signFonction(a)||'',{sz:11,al:'c'});H[r]=18;const rT=r;r+=4;set('G'+r,signNom(a)||'',{sz:11,al:'c'});
+ const imgs=[{...logoXlsx(42.4),col:0,row:0,dx:60000,dy:60000,w:11.5,h:11.5*309/1400}];
+ const tp=varTampon(+String(sgD).replace(/-/g,'')||0);if(S.visa&&S.visa.apposer&&tp&&/^data:image\/png/.test(tp))imgs.push({data:d64(tp),ext:'png',col:5,row:rT,dx:200000,dy:20000,w:tailleTampon()/10,h:tailleTampon()/10*(rt||0.62)});
+ return [{nom:'Feuil1',cols:[42.4,11.4,12.7,13,11.4,12.7,11.4,11.4,12.7,11.4],cel:C,merges:M,haut:H,images:imgs,imprime:{paysage:true,mg:0.2,mh:0.2,mb:0.2}}]}
 function xlsxDgd(a,R){const ints=a.intervenants,st=ints.some(i=>i.type!=='titulaire');const D=a.dgd||{};const C={},M=[],H={};let r=8;
  const S0={sz:9},SB={b:1,sz:9},set=(ref,v,s,f)=>{C[ref]={v,s:s||S0};if(f)C[ref].f=f};const last=st?'F':'E';const cen=(v,st2)=>{set('A'+r,v,{...st2,al:'c'});M.push(`A${r}:${last}${r}`);r++};
  cen(a.moa||'',{b:1,sz:10.5});cen(a.dept||'',{b:1,sz:10.5});cen('********',{b:1,sz:10.5});String(a.chantier||'').split('\n').forEach(l=>cen(l,{b:1,sz:10.5}));if(a.lot&&!/unique/i.test(a.lot))cen(a.lot,{b:1,sz:10.5});r++;
@@ -2691,9 +2772,9 @@ function vDocs(){const a=A();S.doc=S.doc||'cert';if(S.docN==null||S.docN>=a.deco
  if(S.doc==='cert'&&!certs.some(c=>c.n===S.docN&&c.id===S.docI)){const c=certs.filter(c=>c.n===S.docN)[0]||certs[certs.length-1];if(c){S.docN=c.n;S.docI=c.id}}
  return `<div class="docbar"><label class="f">Document<select id="docK">${DOCS.map(([k,t])=>`<option value="${k}"${S.doc===k?' selected':''}>${t}</option>`).join('')}</select></label>
  ${S.doc==='os'?`<label class="f">OS<select id="docOS">${osTries(osDe(a)).map(o=>`<option value="${o.id}"${o.id===S.docOS?' selected':''}>n° ${esc(o.num)} du ${dmy(o.date)}</option>`).join('')}</select></label>`:S.doc==='pvr'&&recs(a).length>1?`<label class="f">PV<select id="docR">${recs(a).map((r,k)=>`<option value="${k}"${k===(S.docR||0)?' selected':''}>${r.partielle?'partielle':'réception'} du ${dmy(r.date)}</option>`).join('')}</select></label>`:S.doc==='pvl'?`<label class="f">PV<select id="docL">${(a.levees||[]).map((l,k)=>`<option value="${k}"${k===(S.docL||0)?' selected':''}>du ${dmy(l.date)}</option>`).join('')}</select></label>`:['regos','pvr','pen'].includes(S.doc)?'':S.doc==='cert'?`<label class="f">Certificat<select id="docC">${certs.map(c=>`<option value="${c.n}|${c.id}"${c.n===S.docN&&c.id===S.docI?' selected':''}>${esc(c.lab)}</option>`).join('')}</select></label>`:S.doc==='dgd'?'':`<label class="f">${S.doc==='rev'||S.doc==='act'?'Jusqu\'au décompte':'Décompte'}<select id="docN">${a.decomptes.map((d,i)=>`<option value="${i}"${S.docN===i?' selected':''}>n° ${esc(d.num)}</option>`).join('')}</select></label>${S.doc==='rev'&&a.intervenants.length>1?`<label class="f">Intervenant<select id="docRI"><option value="">Tous (montant global)</option>${a.intervenants.map(i=>`<option value="${i.id}"${S.docRI===i.id?' selected':''}>${esc(i.nom||'?')}</option>`).join('')}</select></label>`:''}`}
- ${selSign()}${S.doc==='dgd'?`<button class="btn${S.dgdEdit?' pri':''}" data-a="dgdEdit">${S.dgdEdit?'Terminer les modifications':'Modifier le décompte général'}</button>`:''}<button class="btn pri" data-a="print">Imprimer / PDF</button>${S.doc==='os'?'<button class="btn" data-a="osXlsx">Exporter Excel</button>':S.doc==='cert'||S.doc==='rev'||S.doc==='act'||S.doc==='dgd'?'<button class="btn" data-a="xlsx">Exporter Excel</button>':'<button class="btn" data-a="word">Exporter Word</button>'}<button class="btn" data-a="pack">Imprimer toute la situation</button></div>
+ ${selSign()}${S.doc==='dgd'?`<button class="btn${S.dgdEdit?' pri':''}" data-a="dgdEdit">${S.dgdEdit?'Terminer les modifications':'Modifier le décompte général'}</button>`:''}<button class="btn pri" data-a="print">Imprimer / PDF</button>${S.doc==='os'?'<button class="btn" data-a="osXlsx">Exporter Excel</button>':S.doc==='cert'||S.doc==='rev'||S.doc==='act'||S.doc==='dgd'||S.doc==='ecl'?'<button class="btn" data-a="xlsx">Exporter Excel</button>':'<button class="btn" data-a="word">Exporter Word</button>'}<button class="btn" data-a="pack">Imprimer toute la situation</button></div>
  ${carteVisa()}
- <div class="paperwrap"><div class="sheet" id="sheet">${(()=>{DGD_EDIT=S.doc==='dgd'&&!!S.dgdEdit;try{return docHTML(S.doc,S.docN,S.docI)}finally{DGD_EDIT=false}})()}</div></div>`}
+ <div class="paperwrap"><div class="sheet${S.doc==='ecl'?' paysage':''}" id="sheet">${(()=>{DGD_EDIT=S.doc==='dgd'&&!!S.dgdEdit;try{return docHTML(S.doc,S.docN,S.docI)}finally{DGD_EDIT=false}})()}</div></div>`}
 
 function render(){const a=A();autofill(a);if(a&&a.avn&&a.avn.length)a.avenants=r2(a.avn.reduce((s,v)=>s+avHT(v),0));if(a&&a.tranches&&a.tranches.length)syncTranches(a);renderHeader();renderTabs();clearTimeout(AUTO.t);AUTO.t=setTimeout(autoIndex,400);
  const ae=document.activeElement,ap=ae&&ae.dataset&&ae.dataset.p,ar=ae&&ae.type==='radio'?ae.value:null;
@@ -2778,8 +2859,8 @@ function nomPDF(a,k,x){x=x||{};const base=[dossierDe(a),lotDe(a)].filter(Boolean
   rev:()=>sit()+'-Révision_de_prix'+ent,act:()=>sit()+'-Actualisation',dgd:()=>'DGD-Décompte_général',pack:()=>sit()}[k];
  return fname([...base,t?t():k].filter(Boolean).join('-').replace(/-+$/,'')).replace(/\s+/g,'_')}
 function printHTML(h,titre){if(titre){const ti=document.title;document.title=titre;const r=()=>{document.title=ti;removeEventListener('afterprint',r)};addEventListener('afterprint',r);setTimeout(r,60000)}const P=$('#print');P.innerHTML=h;P.style.cssText='display:block;position:absolute;left:-12000px;top:0';
- const H=297*96/25.4;P.querySelectorAll('.sheet').forEach(s=>{s.style.boxShadow='none';s.style.minHeight='0';s.style.height='auto';const r=s.scrollHeight/H;s.style.height='';s.style.minHeight='';
-  if(r>1.004&&r<=1.25){const z=1/r;s.style.zoom=z.toFixed(4);s.style.width=(210/z).toFixed(2)+'mm';s.style.height=(297/z).toFixed(2)+'mm'}else if(r>1.25){s.style.height='auto';s.style.overflow='visible'}});
+ P.querySelectorAll('.sheet').forEach(s=>{if(s.querySelector('.pysg'))s.classList.add('paysage');const py=s.classList.contains('paysage'),Wm=py?297:210,Hm=py?210:297,H=Hm*96/25.4;s.style.boxShadow='none';s.style.minHeight='0';s.style.height='auto';const r=s.scrollHeight/H;s.style.height='';s.style.minHeight='';
+  if(r>1.004&&r<=1.25){const z=1/r;s.style.zoom=z.toFixed(4);s.style.width=(Wm/z).toFixed(2)+'mm';s.style.height=(Hm/z).toFixed(2)+'mm'}else if(r>1.25){s.style.height='auto';s.style.overflow='visible'}});
  P.style.cssText='';setTimeout(()=>window.print(),80)}
 
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=A(),act=b.dataset.a,i=+b.dataset.i;
@@ -2826,7 +2907,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  if(act==='pack'){const n=S.docN||0,R=calc(a),o=R.rows[n];if(!o)return;const pages=a.intervenants.filter(it=>o.lignes[it.id].cert).map(it=>docHTML('cert',n,it.id));
   if(a.intervenants.length>1)pages.push(docHTML('ecl',n));if(a.prix.type==='revision'){const its=a.intervenants.filter(it=>o.lignes[it.id].cert);if(its.length>1)its.forEach(it=>pages.push(docHTML('rev',n,it.id)));else pages.push(docHTML('rev',n))}if(a.prix.type==='actualisation')pages.push(docHTML('act',n));if(o.d.solde)pages.push(docHTML('dgd',n));
   printHTML(pages.map(h=>`<div class="sheet">${h}</div>`).join(''),nomPDF(a,'pack',{n}))}
- if(act==='xlsx'){try{if(S.doc==='rev'||S.doc==='act')await exporterRevExcel(a,S.docN,S.doc==='rev'?S.docRI:null);else if(S.doc==='dgd')download(nomPDF(a,'dgd',{})+'.xlsx',xlsxCree(xlsxDgd(a,calc(a))),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');else await exporterCertExcel(a,S.docN,S.docI)}catch(x){modal('Export impossible',`<p>${esc(x.message||x)}</p>`)}}
+ if(act==='xlsx'){try{if(S.doc==='rev'||S.doc==='act')await exporterRevExcel(a,S.docN,S.doc==='rev'?S.docRI:null);else if(S.doc==='dgd')download(nomPDF(a,'dgd',{})+'.xlsx',xlsxCree(xlsxDgd(a,calc(a))),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');else if(S.doc==='ecl'){const d0=(a.decomptes[S.docN]||{}).date||today();const rt=await ratioImg(varTampon(+String(d0).replace(/-/g,'')||0));download(nomPDF(a,'ecl',{n:S.docN})+'.xlsx',xlsxCree(xlsxEcl(a,calc(a),S.docN,rt)),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')}else await exporterCertExcel(a,S.docN,S.docI)}catch(x){modal('Export impossible',`<p>${esc(x.message||x)}</p>`)}}
  if(act==='word'){const css=[...document.styleSheets[document.styleSheets.length-1].cssRules].map(r=>r.cssText).filter(t=>t.startsWith('.sheet')).join('\n');
   const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><style>@page{size:21cm 29.7cm;margin:1.2cm}${css}.sheet{width:auto;min-height:0;box-shadow:none;padding:0}</style></head><body><div class="sheet">${$('#sheet').innerHTML}</div></body></html>`;
   const lab=DOCS.find(d=>d[0]===S.doc)[1];download((()=>{const k=S.doc,x={n:S.docN,id:k==='cert'?S.docI:k==='rev'?S.docRI:null};if(k==='os')x.o=osDe(a).find(y=>y.id===S.docOS)||osTries(a.os).pop();if(k==='pvr')x.r=recs(a)[Math.min(S.docR||0,recs(a).length-1)];return nomPDF(a,k,x)})()+'.doc','﻿'+html,'application/msword');toast('Document Word téléchargé')}
@@ -3795,7 +3876,15 @@ function importSituation(n){const inp=document.createElement('input');inp.type='
   <label class="f" style="flex-direction:row;align-items:center;gap:8px">Le montant cliqué est <select id="impM"><option value="cumul"${a.saisie==='cumul'?' selected':''}>le cumul HT</option><option value="mois"${a.saisie!=='cumul'?' selected':''}>le montant HT du mois</option></select></label>
   <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="impK" checked> Lignes à mots-clés seulement</label></div>
   <div id="impL">${avec.map(l=>`<div class="pdfl${KW.test(l.t)?' k':''}" data-k="${KW.test(l.t)?1:0}"><span class="pill" title="${esc(l.fic||'')}">${LF.length>1?esc(String(l.fic||'').replace(/\.pdf$/i,'').slice(0,22))+' ':''}p.${l.pl||l.p}</span><span class="tx">${esc(l.t)}</span>${l.m.map(v=>`<button class="amt" data-v="${v}">${nb(v)}</button>`).join('')}</div>`).join('')}</div>`;
-  const ov=modal('Situation : '+esc(f.name),body);
+  /* répartition titulaire / sous-traitants reconnue (page « Répartition des sous-traitants à paiements directs ») */
+  const rep=lireRepartition(L);let RP=null;
+  if(rep){const nz=x=>String(x||'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Z0-9]+/g,' ').trim();const tx=num(a.tva)/100;const tit=a.intervenants.find(i=>i.type==='titulaire')||a.intervenants[0];
+   const trouve=nom=>{const n=nz(nom),w=n.split(' ').filter(x=>x.length>=4);return a.intervenants.find(it=>it!==tit&&(()=>{const m=nz(it.nom);return m===n||w.some(x=>m.split(' ').includes(x))||m.split(' ').filter(x=>x.length>=4).some(x=>n.split(' ').includes(x))})())};
+   RP=[];let somST=0;rep.st.forEach(x=>{const it=trouve(x.nom);const ht=it&&!it.autoliq?r2(x.cumul/(1+tx)):x.cumul;somST=r2(somST+ht);RP.push({it,nom:x.nom,v:ht})});
+   RP.unshift({it:tit,nom:tit.nom,v:r2(rep.totalHT-somST),calc:true})}
+  const recoBloc=RP?`<div class="card" style="margin:0 0 12px;padding:10px 12px"><b>Répartition reconnue — montants HT cumulés</b><table class="t" style="margin:6px 0"><tbody>${RP.map((x,k)=>`<tr><td>${x.it?esc(x.it.nom):`<span class="pill warn">non rattaché</span> ${esc(x.nom)}`}</td><td class="r"><b>${nb(x.v)}</b> €${x.calc?' <span class="hint" style="margin:0">(cumul du marché '+nb(rep.totalHT)+' − sous-traitants)</span>':''}</td></tr>`).join('')}</tbody></table><button class="btn pri sm" id="impRep">Reporter ces montants cumulés sur le décompte n° ${esc(d.num)}</button></div>`:'';
+  const ov=modal('Situation : '+esc(f.name),recoBloc+body);
+  if(RP)$('#impRep').onclick=()=>{d.montants=d.montants||{};RP.filter(x=>x.it).forEach(x=>{let v=x.v;if(a.saisie!=='cumul')v=r2(v-prevCum(x.it.id));d.montants[x.it.id]=v});save();closeModal();render();toast('Montants de la répartition reportés sur le décompte n° '+d.num)};
   const filt=()=>ov.querySelectorAll('.pdfl').forEach(r=>r.style.display=$('#impK').checked&&r.dataset.k==='0'?'none':'');filt();$('#impK').onchange=filt;
   ov.querySelector('#impL').addEventListener('click',e=>{const b=e.target.closest('.amt');if(!b)return;const it=$('#impI').value;let v=+b.dataset.v;
    const enCumul=$('#impM').value==='cumul';d.montants=d.montants||{};
