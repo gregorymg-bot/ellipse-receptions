@@ -1,39 +1,11 @@
-// Service worker de l'application Notes de frais GRBJ : ouverture hors connexion et mises à jour automatiques.
-const VERSION = "grbj-frais-2026-12-07e";
-const SHELL = ["./", "./index.html", "./logo-grbj.webp", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
-const LIBRARIES = "https://cdn.jsdelivr.net/npm/";
-
-self.addEventListener("install", event => {
-  event.waitUntil(caches.open(VERSION).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
-});
-
-self.addEventListener("activate", event => {
-  event.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(key => key !== VERSION).map(key => caches.delete(key))))
-    .then(() => self.clients.claim()));
-});
-
-self.addEventListener("fetch", event => {
-  const request = event.request;
-  if (request.method !== "GET") return;
-  const url = new URL(request.url);
-  // Page de l'application : la version en ligne d'abord, la copie locale sans réseau.
-  if (request.mode === "navigate" || (url.origin === location.origin && url.pathname.endsWith("/index.html"))) {
-    event.respondWith(fetch(request).then(response => {
-      if (response.ok) { const copy = response.clone(); caches.open(VERSION).then(cache => cache.put("./index.html", copy)); }
-      return response;
-    }).catch(() => caches.match("./index.html")));
-    return;
-  }
-  // Logo, icônes et bibliothèques de lecture des PDF et des factures : copie locale, mise à jour en arrière-plan.
-  if (url.origin === location.origin || request.url.startsWith(LIBRARIES)) {
-    event.respondWith(caches.open(VERSION).then(async cache => {
-      const cached = await cache.match(request);
-      const network = fetch(request).then(response => {
-        if (response.ok) cache.put(request, response.clone());
-        return response;
-      }).catch(() => cached);
-      return cached || network;
-    }));
-  }
+/* ELLIPSE – fonctionnement hors ligne : la page et ses bibliothèques sont gardées sur l'appareil */
+const V='ellipse-2026-12-07l';const BASE=['./','./index.html','./manifest.json','./icon-192.png','./icon-512.png'];
+const CDN=/^https:\/\/(cdnjs\.cloudflare\.com|cdn\.jsdelivr\.net|unpkg\.com|tessdata\.projectnaptha\.com)\//;
+self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(BASE)).then(()=>self.skipWaiting()))});
+self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==V).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
+self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;const u=new URL(r.url);
+ if(u.origin===location.origin){ // page : réseau d'abord (mises à jour), sinon copie locale
+  e.respondWith(fetch(r).then(res=>{const c=res.clone();caches.open(V).then(x=>x.put(r,c));return res}).catch(()=>caches.match(r).then(m=>m||caches.match('./index.html'))));return}
+ if(CDN.test(r.url)){ // bibliothèques : copie locale d'abord
+  e.respondWith(caches.match(r).then(m=>m||fetch(r).then(res=>{const c=res.clone();caches.open(V).then(x=>x.put(r,c));return res})))}
 });
