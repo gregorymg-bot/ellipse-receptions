@@ -212,8 +212,11 @@ function calc(a) {
   let penCum = 0;
   a.decomptes.forEach((d, n) => {
     const M = {}; let Mtot = 0;
-    ints.forEach(i => {
-      const v = d.montants && d.montants[i.id];
+    // « total facturé » saisi : la part du titulaire = total − sous-traitants et co-traitants
+    const tf = d.totalFact === '' || d.totalFact == null ? null : num(d.totalFact);
+    ints.filter(i => i !== tit).concat([tit]).forEach(i => {
+      let v = d.montants && d.montants[i.id];
+      if (i === tit && tf != null && ints.length > 1) { const autres = ints.filter(x => x !== tit); v = r2(tf - autres.reduce((s2, x) => s2 + (a.saisie === 'cumul' ? (prevCum[x.id] || 0) : (M[x.id] || 0)), 0)); }
       if (a.saisie === 'cumul') { const c = (v === '' || v == null) ? (prevCum[i.id] || 0) : num(v); M[i.id] = r2(c - (prevCum[i.id] || 0)); prevCum[i.id] = c; }
       else M[i.id] = num(v);
       Mtot = r2(Mtot + M[i.id]); cumBase[i.id] = r2(cumBase[i.id] + M[i.id]);
@@ -374,6 +377,9 @@ function montantsDans(s) {
 
 function convertirSaisie(a, vers) {
   if ((a.saisie || 'mois') === vers) return;
+  // un « total facturé » saisi est d'abord remplacé par la part du titulaire qu'il donne
+  if (a.decomptes.some(d => d.totalFact !== '' && d.totalFact != null)) { const R = calc(a), tit = a.intervenants.find(i => i.type === 'titulaire') || a.intervenants[0];
+    a.decomptes.forEach((d, n) => { if (d.totalFact === '' || d.totalFact == null) return; const o = R.rows[n]; d.montants = d.montants || {}; if (o) d.montants[tit.id] = a.saisie === 'cumul' ? o.cum[tit.id].base : o.lignes[tit.id].base; delete d.totalFact; }); }
   const run = {};
   a.decomptes.forEach(d => {
     d.montants = d.montants || {};
@@ -2125,7 +2131,8 @@ function vDecomptes(){const a=A(),P=a.prix,R=calc(a);const multi=a.intervenants.
   </div>
   ${d.dateReception?`<p class="hint" style="margin:10px 0 0">À payer avant le <b>${dcourt(addDays(d.dateReception,num(a.delai)||30))}</b></p>`:''}
   <p class="hint" style="margin:12px 0 6px">${a.saisie==='cumul'?'Montant HT <b>cumulé</b> de chaque intervenant (valeur de base, hors révision) — laisser vide = inchangé':'Montant HT des travaux <b>du mois</b> (valeur de base, hors révision)'}</p>
-  <div class="grid">${a.intervenants.map(it=>`<label class="f">${it.type==='titulaire'?'Titulaire':'S-T'} ${esc(it.nom)}${NI(`decomptes.${n}.montants.${it.id}`,d.montants&&d.montants[it.id],{al:'Montant HT',ph:a.saisie==='cumul'&&n?'inchangé':''})}${a.saisie==='cumul'&&o.lignes[it.id].base?`<span style="font-weight:500">mois : ${eur(o.lignes[it.id].base)}</span>`:''}</label>`).join('')}
+  ${a.intervenants.length>1?`<div class="grid" style="margin-bottom:6px"><label class="f">Total facturé HT ${a.saisie==='cumul'?'cumulé':'du mois'} (titulaire + sous-traitants) — facultatif${NI(`decomptes.${n}.totalFact`,d.totalFact,{al:'Total facturé HT',ph:'vide = saisie du titulaire'})}<span class="hint" style="margin:0;font-weight:500">${d.totalFact!==''&&d.totalFact!=null?`part du titulaire calculée : <b>${eur(a.saisie==='cumul'?r2(o.cum[(a.intervenants.find(i=>i.type==='titulaire')||a.intervenants[0]).id].base):o.lignes[(a.intervenants.find(i=>i.type==='titulaire')||a.intervenants[0]).id].base)}</b> (total − sous-traitants)`:'si rempli, la part du titulaire = total − montants des sous-traitants'}</span></label></div>`:''}
+  <div class="grid">${a.intervenants.map(it=>`<label class="f">${it.type==='titulaire'?'Titulaire':'S-T'} ${esc(it.nom)}${it.type==='titulaire'&&a.intervenants.length>1&&d.totalFact!==''&&d.totalFact!=null?`<input class="n" disabled value="calculé (total − S-T)" aria-label="Montant HT calculé">`:NI(`decomptes.${n}.montants.${it.id}`,d.montants&&d.montants[it.id],{al:'Montant HT',ph:a.saisie==='cumul'&&n?'inchangé':''})}${a.saisie==='cumul'&&o.lignes[it.id].base?`<span style="font-weight:500">mois : ${eur(o.lignes[it.id].base)}</span>`:''}</label>`).join('')}
    <label class="f">Pénalités (€, déduites)${NI(`decomptes.${n}.penalites`,d.penalites,{al:'Pénalités'})}</label></div>
   ${(()=>{const ma=moisAttendu(a,d);return ma&&d.mois&&d.mois!==ma.m?`<p style="margin:8px 0 0"><span class="pill warn">Mois de la facture (${esc(ml(d.mois))}) différent du mois attendu (${esc(ma.src)})</span> <button class="btn sm" data-a="moisFact" data-i="${n}">Prendre ${esc(ml(ma.m))}</button></p>`:''})()}
   ${idx}
@@ -2537,7 +2544,7 @@ function docEcl(a,R,n){const m=eclModele(a,R,n);if(!m)return '<p>Aucun décompte
  .ecl3 h2{text-align:center;font-size:15pt;margin:0 0 3mm 30%;text-decoration:none}
  .ecl3 table{border-collapse:collapse;width:100%;table-layout:fixed;margin:0}.ecl3 th,.ecl3 td{border:0;border-left:1px solid #000;border-right:1px solid #000;padding:.9mm 1.4mm;font-size:8.6pt;white-space:nowrap}
  .ecl3 thead th{border:1px solid #000;font-weight:normal}.ecl3 thead tr.s th{color:#e600e6;background:#ffff99}.ecl3 thead tr.s th.m{font-weight:bold}.ecl3 thead th.v,.ecl3 thead tr.s th.v{border:0;border-right:1px solid #000;background:none}
- .ecl3 td.r{text-align:right}.ecl3 td.b{font-weight:bold}.ecl3 td.lb{font-size:9.5pt;white-space:normal}.ecl3 tr.sp td{height:2mm;padding:0}
+ .ecl3 tbody tr:first-child td{border-top:1px solid #000}.ecl3 td.r{text-align:right}.ecl3 td.b{font-weight:bold}.ecl3 td.lb{font-size:9.5pt;white-space:normal}.ecl3 tr.sp td{height:2mm;padding:0}
  .ecl3 tr.tit td.r{font-style:italic}.ecl3 tr.al td{font-style:italic;color:#4472c4;font-size:7.8pt}.ecl3 tr.al td.lb{font-size:7.8pt}.ecl3 td.gr{background:#bfbfbf}
  .ecl3 tr.altot td{font-style:italic;font-weight:bold;color:#002060;background:#d9d9d9;font-size:7.8pt;border-bottom:1px solid #000}.ecl3 tr.altot td.gr{background:#bfbfbf}.ecl3 td.au{font-size:7.5pt;text-align:center}
  .ecl3 tr.tot td{font-weight:bold;border-top:1px solid #000;border-bottom:1px solid #000;padding:2.2mm 1.4mm;font-size:9pt}.ecl3 tr.tot td.lb{font-size:10pt}.ecl3 tr.st td.lb,.ecl3 tr.cot td.lb{font-size:10pt}
@@ -2690,9 +2697,9 @@ function xlsxEcl(a,R,n,rt){const m=eclModele(a,R,n);if(!m)throw new Error('Aucun
  set('E'+r,"ETAT D'ECLATEMENT DU DECOMPTE N° "+numSit(o.d),{b:1,sz:16,al:'c'});H[r]=21;r++;H[r]=7.5;r++;
  const g={sz:11,al:'c',bd:'tb'};const rg=r;[['B','D','Montant total'],['E','G','Décomptes antérieurs'],['H','J','Montant du décompte']].forEach(([x,y,t])=>{set(x+r,t,{...g,bd:'tbl'});set(String.fromCharCode(x.charCodeAt(0)+1)+r,null,g);set(y+r,null,{...g,bd:'tbr'});M.push(`${x}${r}:${y}${r}`)});H[r]=18;r++;
  const sh={sz:10,al:'c',col:'FF00FF',fill:'FFFF99',bd:'lr'},shb={...sh,b:1};set('A'+r,null,{bd:'r'});['H.T','TVA '+Tx+'%','cumul à  payer','H.T','TVA '+Tx+'%','net payé','H.T','TVA '+Tx+'%','net à  payer'].forEach((t,k)=>set(String.fromCharCode(66+k)+r,t,k>5?shb:sh));H[r]=18;r++;
- const vide=h=>{['A','B','C','D','E','F','G','H','I','J'].forEach(c=>set(c+r,null,{bd:'lr'}));H[r]=h;r++};
+ const vide=(h,bd)=>{['A','B','C','D','E','F','G','H','I','J'].forEach(c=>set(c+r,null,{bd:bd||'lr'}));H[r]=h;r++};
  const N=(st)=>({sz:10,al:'r',fmt:'n2',bd:'lr',...st});const refs={tit:null,al:[],st:[],cot:[],altot:null};const R0={};
- vide(7.5);
+ vide(7.5,'lrt');
  L.forEach(x=>{if(x.kind==='st'||x.kind==='cot')vide(7.5);const q=r;
   if(x.kind==='tit'){rich('A'+q,[{t:roleNom(a,x.it)+' : '},{t:x.it.nom,b:1}],{sz:11,bd:'lr'});const I={i:1};
    set('B'+q,x.C.ht,N({...I,b:1}));set('C'+q,x.C.tva,N(I),`ROUND(B${q}*${tx},2)`);set('D'+q,x.C.net,N({...I,b:1}),`B${q}+C${q}`);
@@ -3751,36 +3758,38 @@ const initialesDe=n=>String(n||'').replace(/^[A-Z]\.\s*/,m=>m[0]+' ').split(/[\s
 const codeChantier=a=>(a.numDossier||'').trim().toUpperCase()||((String(a.code||'')+' '+String(a.nom||'')).match(/\b(E\d{2,4})\b/i)||[])[1]||'';
 function nomChorus(a,d){const s=sigActif();const ini=(s&&(s.initiales||initialesDe(s.nom)))||initialesDe(a.moeNom)||'MOE';const lot=(a.codeLot||'').trim().toUpperCase().replace(/\s+/g,'');const avant=a.codeLotApres!==true;const lotAuto=lot||(typeof lotDe==='function'?lotDe(a):'');return [(codeChantier(a)||'E').toUpperCase(),avant?lotAuto:'',ini,avant?'':lotAuto,'SIT'+String(d.num).replace(/\D.*$/,'')+(d.solde?'-DGD':'')].filter(Boolean).join('-')}
 async function feuillesEnImages(html){const css=[...document.styleSheets].map(s=>{try{return [...s.cssRules].map(r=>r.cssText).join('\n')}catch(e){return ''}}).join('\n').replace(/:root/g,'.foroot');
- const box=document.createElement('div');box.style.cssText='position:fixed;left:-12000px;top:0;width:900px';box.innerHTML=`<div class="paperwrap"><div class="sheet">${html}</div></div>`;document.body.append(box);
+ const box=document.createElement('div');box.style.cssText='position:fixed;left:-12000px;top:0;width:900px';const pay=/class="pysg"/.test(html);box.style.width=pay?'1250px':'900px';box.innerHTML=`<div class="paperwrap"><div class="sheet${pay?' paysage':''}">${html}</div></div>`;document.body.append(box);
  await Promise.all([...box.querySelectorAll('img')].map(i=>i.complete?0:new Promise(ok=>{i.onload=i.onerror=ok})));const out=[];
- try{for(const sh of box.querySelectorAll('.sheet')){sh.style.boxShadow='none';sh.style.margin='0';const W=Math.round(sh.getBoundingClientRect().width),H=Math.max(Math.round(W*297/210),sh.scrollHeight);
+ try{for(const sh of box.querySelectorAll('.sheet')){sh.style.boxShadow='none';sh.style.margin='0';const rt=pay?210/297:297/210;const W=Math.round(sh.getBoundingClientRect().width),H=Math.max(Math.round(W*rt),sh.scrollHeight);
   const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" class="foroot" style="background:#fff"><style>${css}</style>${new XMLSerializer().serializeToString(sh)}</div></foreignObject></svg>`;
   const img=new Image();await new Promise((ok,ko)=>{img.onload=ok;img.onerror=()=>ko(new Error('Rendu de la page impossible dans ce navigateur'));img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)});
-  const k=2.5,ph=Math.round(W*297/210);if(H>ph+8&&H<=ph*1.2){const f=ph/H;const c=document.createElement('canvas');c.width=Math.round(W*k);c.height=Math.round(ph*k);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.scale(k,k);x.drawImage(img,(W-W*f)/2,0,W*f,ph);out.push(c.toDataURL('image/jpeg',0.9));continue}for(let y=0;y<H-8;y+=ph){const c=document.createElement('canvas');c.width=Math.round(W*k);c.height=Math.round(ph*k);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.scale(k,k);x.drawImage(img,0,-y);out.push(c.toDataURL('image/jpeg',0.9))}}}
- finally{box.remove()}return out}
+  const k=2.5,ph=Math.round(W*rt);if(H>ph+8&&H<=ph*1.2){const f=ph/H;const c=document.createElement('canvas');c.width=Math.round(W*k);c.height=Math.round(ph*k);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.scale(k,k);x.drawImage(img,(W-W*f)/2,0,W*f,ph);out.push(c.toDataURL('image/jpeg',0.9));continue}for(let y=0;y<H-8;y+=ph){const c=document.createElement('canvas');c.width=Math.round(W*k);c.height=Math.round(ph*k);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.scale(k,k);x.drawImage(img,0,-y);out.push(c.toDataURL('image/jpeg',0.9))}}}
+ finally{box.remove()}out.paysage=pay;return out}
 /* enregistrement d'un PDF : choix du dossier (Chrome/Edge), sinon Téléchargements */
 function enregistrerPDF(nom,dat,id,lab,startIn){download(nom,dat,'application/pdf',{startIn})}
-async function exporterChorus(n){const a=A(),d=a.decomptes[n];const R=calc(a);const P=a.prix||{};const vise=await idb('readonly',s=>s.get(`vise:${a.id}:${d.num}`)).catch(()=>null);
+async function exporterChorus(n){const a=A(),d=a.decomptes[n];const R=calc(a);const P=a.prix||{};const o0=R.rows[n]||{};const avecCert=a.intervenants.filter(i=>o0.lignes&&o0.lignes[i.id]&&o0.lignes[i.id].cert);const revOui=Math.abs(o0.revTot||0)>0.004||Math.abs((o0.cumTot||{}).rev||0)>0.004;const eclOui=avecCert.length>1||a.intervenants.length>1;const vise=await idb('readonly',s=>s.get(`vise:${a.id}:${d.num}`)).catch(()=>null);
  const tit=a.intervenants.find(i=>i.type==='titulaire')||a.intervenants[0];
- const ov=modal('Export Chorus Pro',`<p class="hint">Un PDF, par défaut dans cet ordre : certificat de paiement, état de ${P.type==='actualisation'?'l’actualisation':'révision'} des prix, puis situation de l’entreprise visée${d.solde?' ; le décompte général est créé dans un PDF séparé':''}.</p>
+ const ov=modal('Export Chorus Pro',`<p class="hint">Un PDF, par défaut dans cet ordre : certificats de paiement (titulaire puis sous-traitants), état d’éclatement, état de ${P.type==='actualisation'?'l’actualisation':'révision'} des prix, puis situation de l’entreprise visée${d.solde?' ; le décompte général est créé dans un PDF séparé':''}.</p>
  <div class="grid"><label class="f">Code du lot (facultatif)<span class="row" style="gap:6px"><input id="chLot" value="${esc(a.codeLot||lotDe(a))}" placeholder="facultatif"><select id="chLotPos" aria-label="Position du code"><option value="1"${a.codeLotApres!==true?' selected':''}>avant les initiales</option><option value=""${a.codeLotApres===true?' selected':''}>après les initiales</option></select></span></label><label class="f">Nom du fichier<input id="chNom" value="${esc(nomChorus(a,d))}"></label></div>
  <label class="f" style="margin-top:6px">Ordre des pièces<select id="chOrd"><option value="cert"${a.ordreChorus!=='sit'?' selected':''}>Certificat, puis révision et situation visée</option><option value="sit"${a.ordreChorus==='sit'?' selected':''}>Situation visée, puis révision et certificat</option></select></label>
- <label class="f">Certificat de<select id="chInt">${a.intervenants.map(i=>`<option value="${i.id}"${i===tit?' selected':''}>${esc(i.nom)}${i.type==='titulaire'?' (titulaire)':''}</option>`).join('')}</select></label>
+ <p style="margin:10px 0 4px"><b>Certificats de paiement</b> <span class="hint" style="margin:0">— ceux de ce décompte (titulaire et sous-traitants en paiement direct)</span></p>
+ ${(avecCert.length?avecCert:[tit]).map(i=>`<label class="row" style="gap:6px"><input type="checkbox" data-chcert="${i.id}" checked> Certificat n°${esc(String((o0.lignes&&o0.lignes[i.id]&&o0.lignes[i.id].cert)||''))} — ${esc(i.nom)}${i.type==='titulaire'?' (titulaire)':i.type==='cot'?' (co-traitant)':' (sous-traitant)'}</label>`).join('')}
  <p style="margin:10px 0 4px"><b>Pièces</b></p>
  <label class="row" style="gap:6px"><input type="checkbox" id="chSit" checked> Situation visée — ${vise?'<span class="pill ok">dernier visa enregistré</span>':'<span class="pill warn">pas encore visée sur ce poste</span>'} <label class="btn sm" style="display:inline-flex;align-items:center">${vise?'Autre fichier…':'Choisir la situation visée (PDF)…'}<input type="file" id="chFic" accept=".pdf" hidden></label> <span id="chFicN" class="hint" style="margin:0"></span></label>
- ${P.type!=='ferme'?`<label class="row" style="gap:6px"><input type="checkbox" id="chRev" checked> État de ${P.type==='actualisation'?'l’actualisation':'révision'} des prix</label>`:''}
- <label class="row" style="gap:6px"><input type="checkbox" id="chCert" checked> Certificat de paiement</label>
+ ${P.type!=='ferme'?`<label class="row" style="gap:6px"><input type="checkbox" id="chRev"${revOui?' checked':''}> État de ${P.type==='actualisation'?'l’actualisation':'révision'} des prix${revOui?'':' <span class="hint" style="margin:0">(aucune révision sur ce décompte)</span>'}</label>`:''}
+ <label class="row" style="gap:6px"><input type="checkbox" id="chEcl"${eclOui?' checked':''}> État d'éclatement du décompte</label>
  <label class="row" style="gap:6px"><input type="checkbox" id="chDgd"> Décompte général</label>`,`<button class="btn pri" id="chGo">Créer le PDF</button>`);
  $('#chLot').oninput=e=>{a.codeLot=e.target.value;$('#chNom').value=nomChorus(a,d)};$('#chLotPos').onchange=e=>{a.codeLotApres=!e.target.value;$('#chNom').value=nomChorus(a,d)};let fic=null;$('#chFic').onchange=e=>{fic=e.target.files[0];$('#chFicN').textContent=fic?fic.name:''};
  $('#chGo').onclick=async()=>{const b=$('#chGo');b.disabled=true;b.textContent='Assemblage…';
   try{a.ordreChorus=$('#chOrd').value;save();await loadJS('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js');const {PDFDocument}=PDFLib;const out=await PDFDocument.create();
    const ajSit=async()=>{if($('#chSit').checked){const src=fic?new Uint8Array(await fic.arrayBuffer()):vise;if(!src)throw new Error('Pas de situation visée : vise-la d’abord (bouton « Viser la situation PDF ») ou choisis le fichier visé.');
     const s=await PDFDocument.load(src,{ignoreEncryption:true});for(const pg of await out.copyPages(s,s.getPageIndices()))out.addPage(pg)}};
-   const html=[];const id=$('#chInt').value;const cert=a.ordreChorus!=='sit';if(!cert)await ajSit();
-   if(cert&&$('#chCert').checked)html.push(docHTML('cert',n,id));
+   const html=[];const ids=[...document.querySelectorAll('[data-chcert]:checked')].map(x=>x.dataset.chcert);const id=tit.id;const cert=a.ordreChorus!=='sit';if(!cert)await ajSit();
+   const certs=()=>ids.map(i=>docHTML('cert',n,i));
+   if(cert){html.push(...certs());if($('#chEcl').checked)html.push(docHTML('ecl',n))}
    if($('#chRev')&&$('#chRev').checked)html.push(docHTML(P.type==='actualisation'?'act':'rev',n,id));
-   if(!cert&&$('#chCert').checked)html.push(docHTML('cert',n,id));
-   for(const h of html)for(const u of await feuillesEnImages(h)){const im=await out.embedJpg(d64(u));const pg=out.addPage([595.28,841.89]);pg.drawImage(im,{x:0,y:0,width:595.28,height:841.89})}
+   if(!cert){if($('#chEcl').checked)html.push(docHTML('ecl',n));html.push(...certs())}
+   for(const h of html){const im0=await feuillesEnImages(h);for(const u of im0){const im=await out.embedJpg(d64(u));const W0=im0.paysage?841.89:595.28,H0=im0.paysage?595.28:841.89;const pg=out.addPage([W0,H0]);pg.drawImage(im,{x:0,y:0,width:W0,height:H0})}}
    if(cert)await ajSit();
    if(!out.getPageCount())throw new Error('Aucune pièce choisie');
    out.setTitle($('#chNom').value);const L=[{nom:fname($('#chNom').value)+'.pdf',data:await out.save(),type:'application/pdf'}];
