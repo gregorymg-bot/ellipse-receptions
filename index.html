@@ -411,9 +411,14 @@ function lireBanque(txt) {
     if (!seen.has(v)) { seen.add(v); res.ibans.push({ iban: v, valide: ok }); }
   }
   // IBAN par RIB (code banque, guichet, compte, clé) : 5 + 5 + 11 + 2
-  const reRib = /\b(\d{5})\s+(\d{5})\s+([0-9A-Z]{11})\s+(\d{2})\b/g;
+  const reRib = /\b(\d{5})\s+(\d{5})\s+([0-9A-Z]{11})\s+(\d{2})\b([^\n]*)/g; res.ribs = [];
+  const ribCle = (b, g, c) => { const cv = c.toUpperCase().replace(/[A-Z]/g, ch => '12345678912345678923456789'[ch.charCodeAt(0) - 65]); return 97 - ((89 * (+b) + 15 * (+g) + 3 * (+cv)) % 97); };
   while ((m = reRib.exec(t))) {
-    const bban = m[1] + m[2] + m[3] + m[4];
+    const bban = m[1] + m[2] + m[3] + m[4]; const cleOk = ribCle(m[1], m[2], m[3]) === +m[4];
+    const bq = String(m[5] || '').replace(/^[\s\-–:]+/, '').split(/\s{2,}/)[0].trim();
+    if (!res.ribs.some(x => x.rib === `${m[1]} ${m[2]} ${m[3]}`)) res.ribs.push({ rib: `${m[1]} ${m[2]} ${m[3]}`, cle: m[4], valide: cleOk, banque: bq.length > 2 && bq.length < 60 && /[A-Z]{3}/i.test(bq) ? bq : '' });
+    if (res.ribs[res.ribs.length - 1].banque && !res.banques.includes(res.ribs[res.ribs.length - 1].banque)) res.banques.push(res.ribs[res.ribs.length - 1].banque);
+    if (!cleOk) continue;
     for (let k = 2; k <= 98; k++) { const c = String(k).padStart(2, '0'); if (ibanValide('FR' + c + bban)) { const v = fmtIban('FR' + c + bban); if (!seen.has(v)) { seen.add(v); res.ibans.push({ iban: v, valide: true, depuisRib: true }); } break; } }
   }
   const reB = /\b([A-Z]{4}FR[A-Z0-9]{2}(?:[A-Z0-9]{3})?)\b/g;
@@ -1925,7 +1930,7 @@ ${a.intervenants.map((it,i)=>{const T=it.type==='titulaire';return `<tr><td>${T?
 <td style="min-width:140px">${T?`<span title="Montant ${a.typeMarche==='bc'?'du BC':'du marché'} moins les sous-traités">Dépense autorisée : <b>${eur(dep)}</b></span>`:NI(`intervenants.${i}.montant`,it.montant,{al:'Montant sous-traité'})}</td>
 <td style="min-width:150px">${T?'—':`<select data-p="intervenants.${i}.statut" data-re="1">${['Accepté','DC4 en attente','Refusé'].map(s=>`<option${(it.statut||'Accepté')===s?' selected':''}>${s}</option>`).join('')}</select>`}</td>
 <td style="min-width:150px"><input data-p="intervenants.${i}.banque" value="${esc(it.banque)}" aria-label="Banque"></td>
-<td style="min-width:230px"><input data-p="intervenants.${i}.iban" value="${esc(it.iban)}" placeholder="FR76 …" aria-label="IBAN"></td><td style="min-width:110px"><input data-p="intervenants.${i}.bic" value="${esc(it.bic)}" placeholder="BIC" aria-label="BIC"></td>
+<td style="min-width:230px"><input data-p="intervenants.${i}.iban" data-re="1" value="${esc(it.iban)}" placeholder="FR76 …" aria-label="IBAN ou RIB"></td><td style="min-width:110px"><input data-p="intervenants.${i}.bic" value="${esc(it.bic)}" placeholder="${estRIB(it)?'Clé RIB':'BIC'}" title="${estRIB(it)?'RIB national : clé RIB (2 chiffres)':'BIC'}" aria-label="BIC"></td>
 <td>${T?'—':`<label class="row" style="gap:6px;white-space:nowrap"><input type="checkbox" data-p="intervenants.${i}.autoliq" data-re="1" ${it.autoliq?'checked':''}> Autoliq.</label>`}</td>
 <td style="white-space:nowrap"><button class="btn sm pri" data-a="piece" data-i="${i}" title="RIB, acte d'engagement${T?'':', DC4'} : PDF ou image">Lire ${T?'RIB / AE':'RIB / DC4'}</button> ${T?'':`<button class="btn sm del" data-a="delI" data-i="${i}">Retirer</button>`}</td></tr>`}).join('')}
 </tbody></table></div><button class="btn sm" style="margin-top:10px" data-a="addI">+ Ajouter un sous-traitant</button> <button class="btn sm" style="margin-top:10px" data-a="addI" data-t="cot">+ Ajouter un co-traitant (groupement)</button>
@@ -2182,7 +2187,7 @@ async function exporterCertExcel(a,n,id){const R=calc(a),o=R.rows[n];if(!o)retur
    return {L13:T?num(a.montantMarche):num(it.montant),L14:null,L15:T&&r2(num(a.avenants)-sumST)?r2(num(a.avenants)-sumST):null}})(),
   C17:d.solde?numSit(d):isNaN(+d.num)?d.num:+d.num,E17:serieExcel(d.dateEmission),I17:serieExcel(d.dateReception),B18:'CERTIFICAT DE PAIEMENT N°'+numCert(l,d),
   J20:T?num(a.avance):0,N20:T&&num(a.avance)?'O':'N',N21:'N',J25:c.base,L25:p.base,J28:c.revPaye,L28:p.revPaye,J30:0,L30:0,L36:p.rg,N36:num(a.rg)?'O':'N',L38:p.remb,
-  J43:c.pen||null,L43:p.pen||null,M43:l.pen||null,C49:it.iban||'',I49:it.bic||'',C50:it.banque||'',D52:`à ${a.moeLieu}, le ${dl(d.date)}`,D54:signFonction(a),D55:signNom(a)};
+  J43:c.pen||null,L43:p.pen||null,M43:l.pen||null,C49:ribAffiche(it),I49:it.bic||'',B49:estRIB(it)?'C. RIB : ':'C. IBAN : ',H49:estRIB(it)?'Clé RIB : ':'C BIC : ',C50:it.banque||'',D52:`à ${a.moeLieu}, le ${dl(d.date)}`,D54:signFonction(a),D55:signNom(a)};
  Object.entries(v).forEach(([k,val])=>{x=ecrireCellule(x,k,val)});
  const standard=num(a.tva)===20&&!auto&&!c.autoliq&&[0,5].includes(num(a.rg))&&!num(a.avance);
  if(standard){const f=calcModeleCert(v);Object.entries(f).forEach(([k,val])=>{if(val!=null)x=ecrireCellule(x,k,val,{garderFormule:true})})}
@@ -2329,7 +2334,7 @@ function docCertI(a,R,n,id){const o=R.rows[n];if(!o)return '<p>Aucun décompte.<
   <tr><td class="lt"></td><td class="lb" colspan="2" style="border:0"></td><td class="v c b">H.T.</td><td class="v c b">T.V.A.</td><td class="v c b">T.T.C.</td></tr>
   <tr class="yl"><td class="lt">s</td><td class="lb" colspan="2" style="white-space:nowrap;overflow:hidden"><b style="font-size:9.5pt;letter-spacing:-.1pt">MONTANT TOTAL DU MANDATEMENT</b><span style="font-size:6pt;margin-left:1.5mm"><b><i>: (Somme à payer + retenue de garantie)</i></b></span></td>${cells([eu(mandHT),auto?'autoliq.':eu(mandTVA),eu(mandTTC)],'b')}</tr>
  </table>
- <table class="nbk" style="margin-top:6mm"><tr><td style="width:16%"><b>C. IBAN :</b></td><td style="width:44%"><b>${esc(it.iban||'')}</b></td><td style="width:4%">-</td><td style="width:12%"><b>C BIC :</b></td><td><b>${esc(it.bic||'')}</b></td></tr>
+ <table class="nbk" style="margin-top:6mm"><tr><td style="width:16%"><b>${estRIB(it)?'C. RIB :':'C. IBAN :'}</b></td><td style="width:44%"><b>${esc(ribAffiche(it))}</b></td><td style="width:4%">-</td><td style="width:12%"><b>${estRIB(it)?'Clé RIB :':'C BIC :'}</b></td><td><b>${esc(it.bic||'')}</b></td></tr>
  <tr><td><b>Banque</b></td><td colspan="4"><b>${esc(it.banque||'')}</b></td></tr></table>
  <div style="display:flex;align-items:center;justify-content:flex-end;gap:4mm;margin:2mm 0 0">
   <div style="text-align:center;line-height:1.3">Le Maître d'œuvre soussigné certifie l'exactitude du présent décompte<br>à ${esc(a.moeLieu)}, le ${dl(d.date)}<br>${esc(signFonction(a))}<br>${esc(signNom(a))}${tampon()?'':'<div style="height:18mm"></div>'}</div>
@@ -3436,17 +3441,28 @@ async function pdfLignes(file,doc){doc=doc||await pdfOuvrir(file);const out=[];
 /* OCR (scans, photos) */
 let ocrW=null;
 async function ocrWorker(prog){await loadJS('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');if(!ocrW)ocrW=await Tesseract.createWorker('fra',1,{logger:m=>prog&&m.status==='recognizing text'&&prog(m.progress)});return ocrW}
+/* efface les traits des tableaux (cases des RIB, cadres) qui empêchent la lecture des chiffres */
+function effacerTraits(cx,w,h,dpi){const im=cx.getImageData(0,0,w,h),D=im.data,N=w*h,dk=new Uint8Array(N),m=new Uint8Array(N);
+ for(let k=0;k<N;k++){const g=0.3*D[k*4]+0.59*D[k*4+1]+0.11*D[k*4+2];dk[k]=g<140?1:0}
+ const hm=Math.round(0.4*dpi),vm=Math.round(0.15*dpi);
+ for(let y=0;y<h;y++){let x=0;while(x<w){if(dk[y*w+x]){let e=x;while(e<w&&dk[y*w+e])e++;if(e-x>=hm)for(let k=x;k<e;k++)m[y*w+k]=1;x=e}else x++}}
+ for(let x=0;x<w;x++){let y=0;while(y<h){if(dk[y*w+x]){let e=y;while(e<h&&dk[e*w+x])e++;if(e-y>=vm)for(let k=y;k<e;k++)m[k*w+x]=1;y=e}else y++}}
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(m[y*w+x])for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){const yy=y+dy,xx=x+dx;if(yy>=0&&yy<h&&xx>=0&&xx<w){const q=(yy*w+xx)*4;D[q]=D[q+1]=D[q+2]=255}}
+ cx.putImageData(im,0,0)}
 async function texteDe(file,prog,opt={}){
  if(/\.pdf$/i.test(file.name)||file.type==='application/pdf'){const doc=await pdfOuvrir(file);const L=await pdfLignes(file,doc);const txt=L.map(l=>l.t).join('\n');
   if(txt.replace(/\s/g,'').length>80*doc.numPages/3)return txt;
   const w=await ocrWorker();let all='';if(opt.fin){try{await w.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'})}catch(e){}}
   for(let p=1;p<=doc.numPages;p++){prog&&prog(`Reconnaissance du texte, page ${p}/${doc.numPages}…`);const pg=await doc.getPage(p);const vp=pg.getViewport({scale:opt.fin?3.2:2.2});const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;
    const cx=c.getContext('2d');await pg.render({canvas:c,canvasContext:cx,viewport:vp}).promise;
+   if(opt.traits)effacerTraits(cx,c.width,c.height,72*vp.scale);
    if(opt.fin){/* niveaux de gris + contraste : les lettres pâles ou coupées sont mieux reconnues */const im=cx.getImageData(0,0,c.width,c.height),D=im.data;for(let k=0;k<D.length;k+=4){const g=0.3*D[k]+0.59*D[k+1]+0.11*D[k+2];const v=g<150?0:g>215?255:Math.round((g-150)*255/65);D[k]=D[k+1]=D[k+2]=v}cx.putImageData(im,0,0)}
    const r=await w.recognize(c);all+=r.data.text+'\n'}
   if(opt.fin){try{await w.setParameters({tessedit_pageseg_mode:'3'})}catch(e){}}
   return all}
- prog&&prog('Reconnaissance du texte de l\'image…');const w=await ocrWorker();const r=await w.recognize(file);return r.data.text}
+ prog&&prog('Reconnaissance du texte de l\'image…');const w=await ocrWorker();
+ if(opt.traits){try{const bm=await createImageBitmap(file);const k=Math.min(3,Math.max(1,2400/bm.width));const c=document.createElement('canvas');c.width=Math.round(bm.width*k);c.height=Math.round(bm.height*k);const cx=c.getContext('2d');cx.drawImage(bm,0,0,c.width,c.height);effacerTraits(cx,c.width,c.height,c.width/8.27);const r=await w.recognize(c);return r.data.text}catch(e){}}
+ const r=await w.recognize(file);return r.data.text}
 
 async function docxTexte(file){await loadJS('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
  const z=await JSZip.loadAsync(await file.arrayBuffer());const x=await z.file('word/document.xml').async('string');
@@ -3546,6 +3562,29 @@ async function exporterChorus(n){const a=A(),d=a.decomptes[n];const R=calc(a);co
   catch(x){b.disabled=false;b.textContent='Créer le PDF';toast(x.message||String(x))}}}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a="chorus"]');if(b)exporterChorus(+b.dataset.i)});
 
+
+/* RIB national (banque 5 + guichet 5 + compte 11 [+ clé 2]) au lieu d'un IBAN : la colonne BIC devient la clé RIB */
+function estRIB(it){const v=String((it&&it.iban)||'').replace(/\s/g,'');return !!v&&!/^[A-Z]{2}\d{2}/i.test(v)&&/^\d{10}[0-9A-Z]{9,13}$/i.test(v)}
+function ribAffiche(it){const v=String((it&&it.iban)||'').replace(/\s/g,'');if(!estRIB(it))return (it&&it.iban)||'';return [v.slice(0,5),v.slice(5,10),v.slice(10,21)].join(' ')+(v.length>21?' '+v.slice(21):'')}
+/* ===== Fichiers .zip (téléchargements Chorus Pro…) : décompressés automatiquement pour tous les imports de PDF ===== */
+document.addEventListener('click',e=>{const i=e.target;if(i&&i.tagName==='INPUT'&&i.type==='file'){const ac=i.getAttribute('accept')||'';if(/\.pdf/i.test(ac)&&!/\.zip/i.test(ac))i.setAttribute('accept',ac+',.zip')}},true);
+async function pdfsDuZip(f){const Z=await dezipper(new Uint8Array(await f.arrayBuffer()));let L=Object.entries(Z).filter(([n])=>!/\/$/.test(n)&&!/(^|\/)(__MACOSX|\.)/.test(n));
+ const pdf=L.filter(([n])=>/\.pdf$/i.test(n)),autres=L.filter(([n])=>/\.(xlsx?|docx?|csv|jpe?g|png)$/i.test(n));
+ const base=n=>n.split('/').pop();const noms=new Set(pdf.map(([n])=>base(n)));
+ /* Chorus Pro : « PJ00X…FAC….pdf » (pièce déposée par l'entreprise) et « FAC….pdf » (copie Chorus) sont la même facture : on garde la pièce de l'entreprise */
+ let P=pdf.filter(([n])=>{const b=base(n);return !(/^FAC\d/i.test(b)&&[...noms].some(x=>/^PJ\d*\w*?FAC/i.test(x)&&x.toUpperCase().endsWith(b.toUpperCase())))});
+ const rang=b=>/^PJ\d*\w*?FAC|^FAC\d/i.test(b)?0:/^facture/i.test(b)&&!/(?:^|[_\W])ST(?:[_\W]|$)|sous.?trait/i.test(b)?1:/d[ée]tail|situation|sit[_ ]?\d/i.test(b)?2:/(?:^|[_\W])ADP(?:[_\W]|$)|attestation/i.test(b)?4:3;
+ P.sort((x,y)=>rang(base(x[0]))-rang(base(y[0])));
+ const mime=n=>/\.pdf$/i.test(n)?'application/pdf':/\.xlsx$/i.test(n)?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'application/octet-stream';
+ return [...P,...autres].map(([n,d])=>new File([d],base(n),{type:mime(n),lastModified:f.lastModified}))}
+document.addEventListener('change',async e=>{const i=e.target;if(!i||i.tagName!=='INPUT'||i.type!=='file'||i.__zipOk||!i.files||![...i.files].some(f=>/\.zip$/i.test(f.name)))return;
+ e.stopImmediatePropagation();e.preventDefault();try{const dt=new DataTransfer();let n=0;for(const f of i.files){if(/\.zip$/i.test(f.name)){for(const g of await pdfsDuZip(f)){dt.items.add(g);n++}}else{dt.items.add(f);n++}}
+  if(!n){toast('Aucun PDF dans ce fichier zip');return}
+  const go=FL=>{i.files=FL;i.__zipOk=true;i.dispatchEvent(new Event('change',{bubbles:true}));setTimeout(()=>{i.__zipOk=false},0)};
+  if(!i.multiple&&n>1){/* import d'un seul fichier : choix de la pièce du zip */const F=[...dt.files];const kind=f=>/^PJ\d|^FAC\d/i.test(f.name)?'facture déposée sur Chorus Pro':/^facture/i.test(f.name)&&!/(?:^|[_\W])ST(?:[_\W]|$)/i.test(f.name)?'facture':/(?:^|[_\W])ADP(?:[_\W]|$)|attestation/i.test(f.name)?'attestation de paiement direct':/d[ée]tail|sit/i.test(f.name)?'détail de la situation':/(?:^|[_\W])ST(?:[_\W]|$)|sous.?trait/i.test(f.name)?'facture du sous-traitant':'';
+   const m2=modal('Pièce du zip à utiliser',`<p>Le zip contient ${n} pièces. Choisis celle à charger :</p>${F.map((f,k)=>`<button class="btn" data-zk="${k}" style="display:flex;width:100%;justify-content:space-between;margin:4px 0;text-align:left"><span><b>${esc(f.name)}</b>${kind(f)?` <span class="hint" style="margin:0">— ${kind(f)}</span>`:''}</span><span class="hint" style="margin:0">${Math.round(f.size/1024)} Ko</span></button>`).join('')}`);
+   m2.querySelectorAll('[data-zk]').forEach(b=>b.onclick=()=>{const d2=new DataTransfer();d2.items.add(F[+b.dataset.zk]);closeModal();go(d2.files)});return}
+  toast(`Zip décompressé : ${n} pièce${n>1?'s':''}`);go(dt.files)}catch(x){toast('Zip illisible : '+(x.message||x))}},true);
 /* ---- événements OS & réception ---- */
 document.addEventListener('toggle',e=>{const k={recCard:'recOuvert',levCard:'levOuvert',penCard:'penOuvert'}[e.target.id];if(k)S[k]=e.target.open},true);
 $('#app').addEventListener('input',e=>{const el=e.target;if(el.dataset.osmanu){const o=(A().os||[]).find(x=>x.id===el.dataset.osmanu);if(o){o.texteManuel=true;o.texte=el.value;save()}}});
@@ -3667,20 +3706,24 @@ document.addEventListener('change',async e=>{const k=e.target.dataset&&e.target.
 const d64=u=>Uint8Array.from(atob(u.split(',')[1]),c=>c.charCodeAt(0));
 function lirePiece(i){const a=A(),it=a.intervenants[i];const inp=document.createElement('input');inp.type='file';inp.accept='.pdf,image/*';
  inp.onchange=async()=>{const f=inp.files[0];if(!f)return;modal('Lecture de '+esc(f.name),'<p>Lecture en cours…</p>');
-  try{const txt=await texteDe(f,m=>{const b=$('#ov .body');if(b)b.innerHTML='<p>'+esc(typeof m==='string'?m:'Reconnaissance '+Math.round(m*100)+' %')+'</p>'});
+  try{const txt=await texteDe(f,m=>{const b=$('#ov .body');if(b)b.innerHTML='<p>'+esc(typeof m==='string'?m:'Reconnaissance '+Math.round(m*100)+' %')+'</p>'},{fin:true,traits:true});
    const B=lireBanque(txt),D=it.type==='titulaire'?[]:lireDC4(txt),RS=lireRaisonSociale(txt),SG=it.type==='titulaire'?lireSignataireAE(txt):null;let auto='';
+   /* IBAN par défaut (lu ou calculé depuis le RIB) ; le RIB + clé reste proposé */
+   const ibOk=(B.ibans.find(x=>x.valide&&!x.depuisRib)||B.ibans.find(x=>x.valide)||{}).iban;let autoIb='';
+   if(ibOk&&(!(it.iban||'').trim()||estRIB(it)||!ibanValide(String(it.iban).replace(/\s/g,'')))){it.iban=ibOk;autoIb=ibOk;if(B.bics[0])it.bic=B.bics[0];else if(estRIB({iban:ibOk})||/^\d{2}$/.test(it.bic||''))it.bic='';if(!it.banque&&B.banques[0])it.banque=B.banques[0];save()}
    if(RS.noms[0]&&(!(it.nom||'').trim()||/^(titulaire|sous[- ]traitant|co[- ]?traitant|entreprise|nouvel)/i.test(it.nom.trim()))){it.nom=RS.noms[0];auto=RS.noms[0];save()}
    const body=`<p class="hint">Clique sur une valeur pour la reporter sur <b>${esc(it.nom||'l\'intervenant')}</b>. Vérifie toujours avec la pièce.</p>
    <h3>Raison sociale</h3>${RS.noms.length?RS.noms.slice(0,4).map(x=>`<button class="amt" data-k="nom" data-v="${esc(x)}" style="margin:2px"${x===auto?' data-fait="1"':''}>${esc(x)}</button>`).join('')+(auto?' <span class="pill ok">reportée automatiquement</span>':''):'<p>Aucune raison sociale trouvée.</p>'}
    ${RS.adresses.length&&it.type==='titulaire'?`<h3>Adresse (texte des OS : « domicilié à … »)</h3>${RS.adresses.slice(0,3).map(x=>`<button class="amt" data-k="adresse" data-v="${esc(x)}" style="margin:2px">${esc(x)}</button>`).join('')}`:''}
    ${SG?`<h3>Signataire de l’entreprise (OS et PV)</h3><button class="amt" data-k="representant" data-v="${esc(SG.texte)}">${esc(SG.texte)}</button>${SG.qualite?` <span class="hint">${esc(SG.qualite)}</span>`:''}`:''}
-   <h3>IBAN</h3>${B.ibans.length?B.ibans.map(x=>`<div class="pdfl"><span class="tx" style="font-family:Consolas,monospace">${esc(x.iban)}</span>${x.valide?'<span class="pill ok">clé valide</span>':'<span class="pill warn">clé invalide : relis la pièce</span>'}<button class="amt" data-k="iban" data-v="${esc(x.iban)}">Utiliser</button></div>`).join(''):'<p>Aucun IBAN trouvé.</p>'}
+   <h3>IBAN</h3>${B.ibans.length?B.ibans.map(x=>`<div class="pdfl"><span class="tx" style="font-family:Consolas,monospace">${esc(x.iban)}</span>${x.valide?'<span class="pill ok">clé valide</span>':'<span class="pill warn">clé invalide : relis la pièce</span>'}<button class="amt" data-k="iban" data-v="${esc(x.iban)}"${x.iban===autoIb?' data-fait="1"':''}>Utiliser</button>${x.iban===autoIb?' <span class="pill ok">reporté automatiquement</span>':''}${x.depuisRib?' <span class="hint" style="margin:0">calculé depuis le RIB</span>':''}</div>`).join(''):'<p>Aucun IBAN trouvé.</p>'}
+   ${(B.ribs||[]).length?`<h3>RIB (banque, guichet, compte, clé)</h3>${B.ribs.map(x=>`<div class="pdfl"><span class="tx" style="font-family:Consolas,monospace">${esc(x.rib)} <b>${esc(x.cle)}</b>${x.banque?' – '+esc(x.banque):''}</span>${x.valide?'<span class="pill ok">clé RIB valide</span>':'<span class="pill warn">clé RIB invalide : relis la pièce</span>'}<button class="amt" data-k="rib" data-v="${esc(x.rib)}" data-cle="${esc(x.cle)}" data-bq="${esc(x.banque||'')}">Utiliser le RIB + clé</button></div>`).join('')}<p class="hint">L’IBAN correspondant est aussi proposé ci-dessous : utilise l’un ou l’autre.</p>`:''}
    <h3>BIC</h3>${B.bics.length?B.bics.map(x=>`<button class="amt" data-k="bic" data-v="${esc(x)}">${esc(x)}</button> `).join(''):'<p>Aucun BIC trouvé.</p>'}
    <h3>Banque</h3>${B.banques.length?B.banques.slice(0,6).map(x=>`<button class="amt" data-k="banque" data-v="${esc(x)}" style="margin:2px">${esc(x)}</button>`).join(''):'<p>—</p>'}
    ${it.type==='titulaire'?'':`<h3>Montant sous-traité (DC4)</h3>${D.length?D.slice(0,12).map(x=>`<div class="pdfl k"><span class="tx">${esc(x.ligne)}</span>${x.montants.map(v=>`<button class="amt" data-k="montant" data-v="${v}">${nb(v)}</button>`).join('')}</div>`).join(''):'<p>Aucun montant repéré.</p>'}`}
    <details style="margin-top:12px"><summary>Texte lu</summary><pre style="white-space:pre-wrap;font-size:12px;max-height:260px;overflow:auto">${esc(txt.slice(0,20000))}</pre></details>`;
    const ov=modal('Pièce : '+esc(f.name),body,'<button class="btn pri" id="pcOk">Terminer</button>');
-   ov.querySelector('.body').addEventListener('click',e=>{const b=e.target.closest('.amt');if(!b)return;const k=b.dataset.k;if(k==='adresse'||k==='representant'){const a2=A();a2.osOpt=a2.osOpt||{};a2.osOpt[k]=b.dataset.v}else it[k]=k==='montant'?+b.dataset.v:b.dataset.v;save();b.style.background='#13795b';b.style.color='#fff';toast(({montant:'Montant sous-traité',nom:'Raison sociale',adresse:'Adresse',representant:'Signataire'}[k]||k.toUpperCase())+' reportée')});
+   ov.querySelector('.body').addEventListener('click',e=>{const b=e.target.closest('.amt');if(!b)return;const k=b.dataset.k;if(k==='rib'){it.iban=b.dataset.v;it.bic=b.dataset.cle;if(b.dataset.bq)it.banque=b.dataset.bq}else if(k==='adresse'||k==='representant'){const a2=A();a2.osOpt=a2.osOpt||{};a2.osOpt[k]=b.dataset.v}else it[k]=k==='montant'?+b.dataset.v:b.dataset.v;save();b.style.background='#13795b';b.style.color='#fff';toast(({montant:'Montant sous-traité',nom:'Raison sociale',adresse:'Adresse',representant:'Signataire',rib:'RIB et clé'}[k]||k.toUpperCase())+' reportée')});
    ov.querySelectorAll('[data-fait]').forEach(b=>{b.style.background='#13795b';b.style.color='#fff'});
    $('#pcOk').onclick=()=>{closeModal();render()};
   }catch(x){modal('Lecture impossible',`<p>${esc(x.message||x)}</p>`)}};inp.click()}
