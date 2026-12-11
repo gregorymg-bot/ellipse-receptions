@@ -3540,7 +3540,7 @@ const deptNu=a=>String(a.dept||'').replace(/[()]/g,'').trim().replace(/^./,c=>c.
 function lignesAdr(s){s=String(s||'').trim();if(!s)return [];if(/[\n,]/.test(s))return s.split(/\s*[\n,]\s*/).filter(Boolean);const m=s.match(/^(.*?)\s+(\d{5}\s+.*)$/);return m?[m[1],m[2]]:[s]}
 const lignesObj=a=>String(a.chantier||'').split(/\n|\s+-\s+(?=Phase|Lot|Tranche)/i).map(x=>x.trim()).filter(Boolean).concat(a.lot&&!/unique/i.test(a.lot)?[a.lot]:[]);
 function pvTitre(a,titre,sous,R){const t=a.intervenants.find(i=>i.type==='titulaire')||{},O=a.osOpt||{};R=R||recGen(a);const ent=[t.nom||'',...lignesAdr(O.adresse)];const obj=lignesObj(a);const moe=['Ellipse Géomètre-Expert','974 route d’Argent','38510 MORESTEL'];
- const n=Math.max(3,ent.length,2);const rows=k=>`<td colspan="4" class="v bl">${esc(moe[k]||'')}</td><td colspan="4" class="v br">${esc(ent[k]||'')}</td>`;
+ const n=Math.max(3,ent.length,2);const rows=k=>`<td colspan="4" class="v br">${esc(moe[k]||'')}</td><td colspan="4" class="v">${esc(ent[k]||'')}</td>`;
  const no=Math.max(2,obj.length);const pa=[a.moa||'',deptNu(a)];
  return `<table class="bx"><colgroup><col style="width:12.5%"><col style="width:12.5%"><col style="width:12.5%"><col style="width:12.5%"><col style="width:12.5%"><col style="width:12.5%"><col style="width:12.5%"><col style="width:12.5%"></colgroup>
  <tr><td class="br"></td><td colspan="6" class="y c" style="padding:2mm 1mm"><div style="font-size:11pt">Marchés des Collectivités Locales</div><div class="h" style="font-size:15pt;margin:1.5mm 0">${titre}</div><div style="font-size:7.5pt"><i>${sous||'Article 41 du cahier des clauses administratives générales'}</i></div></td><td class="bl"></td></tr>
@@ -3552,7 +3552,7 @@ function pvTitre(a,titre,sous,R){const t=a.intervenants.find(i=>i.type==='titula
  <tr><td colspan="2" class="v br" style="font-size:8pt">${l1.join('<br>')}</td><td colspan="3" class="v br" style="font-size:8pt">${l2.join('<br>')}</td>`})()}<td colspan="3" class="v">${esc(R.moaTitre||('Monsieur le Maire de '+communeDe(a)))}</td></tr>
  <tr><td colspan="4" class="bt br">MAÎTRISE D’ŒUVRE :</td><td colspan="4" class="bt">ENTREPRENEUR</td></tr>${Array.from({length:n},(_,k)=>`<tr>${rows(k)}</tr>`).join('')}
  <tr><td colspan="4" class="bt br">POUVOIR ADJUDICATEUR :</td><td colspan="4" class="bt">OBJET DU MARCHE :</td></tr>${Array.from({length:no},(_,k)=>`<tr><td colspan="4" class="v br">${esc(pa[k]||'')}</td><td colspan="4" class="v">${esc(obj[k]||'')}</td></tr>`).join('')}
- <tr><td colspan="8" style="height:1.5mm"></td></tr></table>`}
+ <tr><td colspan="4" class="br" style="height:1.5mm"></td><td colspan="4"></td></tr></table>`}
 const pvBande=(l,t,sz)=>`<table class="bx y"><tr><td style="font-size:${sz||13}pt;font-weight:bold;padding:1.2mm 2mm">${l?l+' - &nbsp;':''}${t}</td></tr></table>`;
 function pvJe(a){return `<table class="bx"><tr><td style="width:15%;vertical-align:middle;font-size:9.5pt" class="c">Je, soussigné,</td><td style="font-size:9pt">${esc(signNom(a))} ${esc(signFonction(a))},<br><b>ELLIPSE Géomètre expert</b> : Maître d’oeuvre</td></tr></table>`}
 const ckx=v=>v?'X':'';
