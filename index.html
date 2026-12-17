@@ -459,9 +459,12 @@ function lireSignataireAE(txt) {
 function lireRaisonSociale(txt) {
   const RAW = String(txt || '').normalize('NFKC').replace(/\u00a0/g, ' ').split(/\n/).map(l => l.trim()).filter(Boolean); const L = RAW.map(l => l.split(/\s{2,}|\t/)[0].trim()); const noms = [], adr = [];
   const col1 = v => String(v || '').trim().split(/\s{2,}|\t/)[0].trim();
-  const bon = n => n && n.length >= 3 && n.length < 90 && /[A-Za-z]{3}/.test(n) && !/^(adresse|t[ée]l|courriel|num[ée]ro|siret|code|iban|bic|domiciliation|banque|nom|pr[ée]nom|\(|…|\.{3})/i.test(n) && !/\.{4,}|…{2,}|:\s*$/.test(n);
-  const push = n => { n = n.replace(/^[:\s]+/, '').replace(/\s+/g, ' ').trim(); if (bon(n) && !noms.some(x => x.toUpperCase() === n.toUpperCase())) noms.push(n); };
-  L.forEach((l, i) => {
+  const bon = n => n && n.length >= 3 && n.length < 90 && /[A-Za-z]{3}/.test(n) && !/^[a-zà-ÿ]/.test(n) && !/^(adresse|t[ée]l|courriel|num[ée]ro|siret|code|iban|bic|domiciliation|banque|nom|pr[ée]nom|\(|…|\.{3})/i.test(n) && !/\.{4,}|…{2,}|:\s*$/.test(n);
+  const pos = {}; let iCur = 0;
+  const push = n => { n = n.replace(/^[:\s]+/, '').replace(/\s+/g, ' ').trim(); if (bon(n) && !noms.some(x => x.toUpperCase() === n.toUpperCase())) { noms.push(n); pos[n] = iCur; } };
+  // DC4 : le sous-traitant est identifié au cadre E (le cadre D est le titulaire)
+  const iE = L.findIndex(l => /identification du sous[- ]traitant/i.test(l));
+  L.forEach((l, i) => { iCur = i;
     let m; const R0 = RAW[i].replace(/\s+/g, ' ');
     if (/titulaire du compte|intitul[ée] du compte|^titulaire\s*:/i.test(l)) { const r = l.replace(/^.*?(titulaire du compte|intitul[ée] du compte|titulaire)\s*:?/i, '').trim(); let k = i + 1;
       if (r && bon(r)) push(r); else { while (k < L.length && !bon(L[k])) k++; if (L[k]) { push(L[k]); k++; } }
@@ -471,6 +474,7 @@ function lireRaisonSociale(txt) {
     if ((m = RAW[i].match(/raison sociale\s*:?\s*(.*)$/i))) { if (col1(m[1]) && bon(col1(m[1]))) push(col1(m[1])); else for (let k = i + 1; k < Math.min(L.length, i + 3); k++) if (bon(L[k])) { push(L[k]); break; } }
     if ((m = R0.match(/pour le (?:nom et le )?compte de la soci[ée]t[ée]\s*:?\s*(.+)$/i)) && bon(m[1])) push(m[1]);
   });
+  if (iE >= 0) noms.sort((x, y) => (pos[x] > iE ? 0 : 1) - (pos[y] > iE ? 0 : 1));
   return { noms, adresses: [...new Set(adr)] };
 }
 function lireDC4(txt) {
